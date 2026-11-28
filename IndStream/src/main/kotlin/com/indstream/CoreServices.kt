@@ -471,6 +471,8 @@ object TmdbService {
         val originalLanguage: String? = null,
         val poster: String? = null,
         val backdrop: String? = null,
+        val logo: String? = null,
+        val trailer: String? = null,
         val year: String? = null,
         val rating: Double? = null,
         val overview: String? = null,
@@ -930,7 +932,7 @@ object TmdbService {
         detailCache[cacheKey]?.let { return it }
         if (recentlyFailed(cacheKey)) return null
         return lead(cacheKey, metaInFlight) {
-            val reply = tmdbGet("meta $kind=$tmdbId", "/$kind/$tmdbId", "language=en-US&append_to_response=external_ids,credits")
+            val reply = tmdbGet("meta $kind=$tmdbId", "/$kind/$tmdbId", "language=en-US&append_to_response=external_ids,credits,images,videos")
             val json = reply.body
             val detail = json?.let { parseTmdbDetail(it, kind) }
             if (detail != null) {
@@ -1059,6 +1061,8 @@ object TmdbService {
                 originalLanguage = m.optString("original_language").takeIf { it.isNotBlank() && it != "null" },
                 poster = str(m, "poster_path")?.let { "$IMG_BASE$it" },
                 backdrop = str(m, "backdrop_path")?.let { "$IMG_BACKDROP$it" },
+                logo = bestLogo(m),
+                trailer = bestTrailer(m),
                 year = (str(m, "release_date") ?: str(m, "first_air_date"))?.take(4),
                 rating = m.optDouble("vote_average", -1.0).takeIf { it > 0 },
                 overview = str(m, "overview"),
@@ -1078,6 +1082,26 @@ object TmdbService {
         } catch (e: Exception) {
             null
         }
+    }
+
+    private fun bestLogo(root: JSONObject): String? {
+        val logos = root.optJSONObject("images")?.optJSONArray("logos") ?: return null
+        val items = (0 until logos.length()).mapNotNull { i -> logos.optJSONObject(i) ?: return@mapNotNull null }
+        val chosen = items.firstOrNull { it.optString("iso_639_1") == "en" }
+            ?: items.firstOrNull { it.optString("iso_639_1").isBlank() }
+            ?: items.firstOrNull()
+        return chosen?.optString("file_path")?.takeIf { it.isNotBlank() }?.let { "$IMG_BASE$it" }
+    }
+
+    private fun bestTrailer(root: JSONObject): String? {
+        val results = root.optJSONObject("videos")?.optJSONArray("results") ?: return null
+        val videos = (0 until results.length()).mapNotNull { i -> results.optJSONObject(i) ?: return@mapNotNull null }
+        val chosen = videos.firstOrNull {
+            it.optString("site") == "YouTube" && it.optString("type") == "Trailer" && it.optBoolean("official")
+        } ?: videos.firstOrNull { it.optString("site") == "YouTube" && it.optString("type") == "Trailer" }
+            ?: videos.firstOrNull { it.optString("site") == "YouTube" }
+        val key = chosen?.optString("key")?.takeIf { it.isNotBlank() } ?: return null
+        return "https://www.youtube.com/watch?v=$key"
     }
 
     private suspend fun fetchSeason(tmdbId: Int, season: Int): List<TmdbEpisode>? {
