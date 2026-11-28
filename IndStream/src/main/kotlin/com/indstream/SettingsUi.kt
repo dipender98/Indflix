@@ -1549,6 +1549,44 @@ object SettingsUi {
             "catalogue", TONE_PRIMARY, catalogueBody,
         )
 
+        val posterBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
+            val posterOpt = option(
+                "Better posters",
+                "Use BetterPosters (btttr.cc) artwork when available; TMDB remains the fallback.",
+            )
+            val toggle = smallToggleState(Settings.betterPostersEnabled()) { on ->
+                Settings.saveBetterPostersEnabled(context, on)
+                paintOption(posterOpt, on)
+                setState("poster", if (on) "On" else "Off", on)
+            }
+            posterOpt.root.addView(
+                toggle.root,
+                LinearLayout.LayoutParams(dp(52), dp(32)).apply { leftMargin = dp(6) },
+            )
+            paintOption(posterOpt, Settings.betterPostersEnabled())
+            add(content, posterOpt.root, 12)
+            setState(
+                "poster",
+                if (Settings.betterPostersEnabled()) "On" else "Off",
+                Settings.betterPostersEnabled(),
+            )
+            scope.state = { Settings.betterPostersEnabled().toString() }
+            scope.restore = {
+                Settings.saveBetterPostersEnabled(context, scope.baseline.toBoolean())
+                toggle.setChecked(scope.baseline.toBoolean(), false)
+            }
+            scope.reset = {
+                Settings.saveBetterPostersEnabled(context, true)
+                toggle.setChecked(true, false)
+                paintOption(posterOpt, true)
+            }
+        }
+        sections += SectionSpec(
+            "poster", "Posters",
+            "Better artwork source",
+            "catalogue", TONE_PRIMARY, posterBody,
+        )
+
         val forYouBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
             val forYouRowOptions = LinkedHashMap<String, Option>()
             val forYouRowList = optionList()

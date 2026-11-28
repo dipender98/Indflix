@@ -31,6 +31,7 @@ object Settings {
     private const val SHUFFLE_ROWS = "shuffle_rows"
     private const val M3U_ENABLED = "m3u_enabled"
     private const val M3U_SOURCES = "m3u_sources"
+    private const val BETTER_POSTERS = "better_posters"
 
     @Volatile
     private var appContext: Context? = null
@@ -159,6 +160,9 @@ object Settings {
 
     @Volatile
     private var m3uSourcesCached: List<String>? = null
+
+    @Volatile
+    private var betterPostersCached: Boolean? = null
 
     @Volatile
     private var aiProviderCached: String? = null
@@ -582,6 +586,28 @@ object Settings {
                 .edit().putBoolean(SHUFFLE_ROWS, on).apply()
         }
         shuffleRowsCached = on
+        appContext = context.applicationContext
+    }
+
+    fun betterPostersEnabled(): Boolean {
+        if (betterPostersCached == null) {
+            val ctx = appContext
+            betterPostersCached = ctx?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getBoolean(BETTER_POSTERS, true)
+                }.getOrDefault(true)
+            } ?: true
+        }
+        return betterPostersCached == true
+    }
+
+    fun saveBetterPostersEnabled(context: Context, on: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(BETTER_POSTERS, on).apply()
+        }
+        betterPostersCached = on
         appContext = context.applicationContext
     }
 

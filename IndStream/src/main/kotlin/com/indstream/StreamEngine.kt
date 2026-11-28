@@ -20,7 +20,9 @@ import org.jsoup.Jsoup
 
 object StreamEngine {
 
-    private const val MAX_CONCURRENT = 32
+    private const val STREAMING_WORKERS = 4
+    private const val ANIME_WORKERS = 2
+    private const val DOWNLOAD_WORKERS = 2
     private const val MAX_UNWRAP = 4
     private const val MAX_FILE_LINKS = 15
     private const val ANIMATION_GENRE_ID = 16
@@ -67,7 +69,13 @@ object StreamEngine {
     private val TOKEN_URL_ABS = Regex("""https?://[^"' ]*?(?:hubcloud|hubdrive)\.php\?[^"' ]+""")
     private val TOKEN_URL_REL = Regex("""(?:hubcloud|hubdrive)\.php\?[^"' ]+""")
     private val FILE_HOST_RE =
-        Regex("""(?i)(hubcloud|hubdrive|gdflix|gdshine|hubcdn|pixeldrain|workers\.dev/0:|\.mkv|\.mp4|\.m3u8)""")
+        Regex("""(?i)(hubcloud|hubdrive|gdflix|gdshine|hubcdn|pixeldrain|fastdlserver|linksmod|busycdn|instadl|drivebot|workers\.dev/0:|\.mkv|\.mp4|\.m3u8)""")
+    private val DIRECT_FILE_HOST_RE =
+        Regex("""(?i)(busycdn\.instadl|instadl\.|drivebot\.sbs|\.(?:mkv|mp4|m3u8)(?:[?#]|$))""")
+    private val BOLLY_GATEWAY_RE =
+        Regex("""(?i)(fastdlserver|linksmod|gdflix|hubcloud|hubdrive|gdshine|pixeldrain)""")
+    private val MULTIMOVIES_EMBED_RE =
+        Regex("""(?i)(vidrift|vidbolt|vidout|modiplay|iqsmartgames|2embed|vidsrc|streamtape|filemoon|mixdrop|upcloud|streamwish|dood)""")
     private val QUALITY_TEXT_RE = Regex("""(?i)\b(2160p|1440p|1080p|720p|480p|4k)\b""")
     private val HUB_LANG_RE =
         Regex("""(?i)\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|dual|multi)\b""")
@@ -187,10 +195,24 @@ object StreamEngine {
             }
         }
         if (servers.isEmpty()) return
-        val sem = Semaphore(MAX_CONCURRENT)
+        val semaphores = mapOf(
+            ServerTier.STREAMING to Semaphore(STREAMING_WORKERS),
+            ServerTier.ANIME to Semaphore(ANIME_WORKERS),
+            ServerTier.DOWNLOAD to Semaphore(DOWNLOAD_WORKERS),
+        )
+        val tierRank = mapOf(
+            ServerTier.STREAMING to 0,
+            ServerTier.ANIME to 1,
+            ServerTier.DOWNLOAD to 2,
+        )
+        val orderedServers = servers.sortedWith(
+            compareBy<ServerSpec> { tierRank[it.tier] ?: 3 }
+                .thenBy { speedRank(it.speed) },
+        )
         coroutineScope {
-            servers.map { spec ->
+            orderedServers.map { spec ->
                 async {
+                    val sem = semaphores.getValue(spec.tier)
                     sem.acquire()
                     try {
                         val serverStart = System.currentTimeMillis()
@@ -279,7 +301,24 @@ object StreamEngine {
                                 if (spec.recordHealth) HealthMonitor.recordFailure(spec.id)
                             }
                         }
-                        val streams = outcome.orEmpty()
+                        var streams = outcome.orEmpty()
+                        if (streams.isEmpty() && spec.fallbackId != null) {
+                            val fallback = ServerFarm.allServers.firstOrNull { it.id == spec.fallbackId }
+                            if (fallback != null && fallback.id != spec.id &&
+                                Settings.serverEnabled(fallback.id) && HealthMonitor.isHealthy(fallback.id)
+                            ) {
+                                val fallbackStreams = withTimeoutOrNull(fallback.timeoutSec * 1000L) {
+                                    catching {
+                                        resolveOne(fallback, tmdbId, serverImdb, type, season, episode,
+                                            if (tmdbId > 0) ServerIdType.TMDB else ServerIdType.IMDB)
+                                    }.getOrNull()
+                                }.orEmpty()
+                                if (fallbackStreams.isNotEmpty()) {
+                                    Log.i("IndStream", "${spec.id}: fallback ${fallback.id} landed ${fallbackStreams.size} streams")
+                                    streams = fallbackStreams
+                                }
+                            }
+                        }
                         if (dual && streams.isEmpty() && crashed == null && !cleanMiss) {
                             Log.w("IndStream", "${spec.id}: no streams (recording failure)")
                             if (spec.recordHealth) HealthMonitor.recordFailure(spec.id)
@@ -294,6 +333,13 @@ object StreamEngine {
                 }
             }.awaitAll()
         }
+    }
+
+    private fun speedRank(speed: ServerSpeed): Int = when (speed) {
+        ServerSpeed.VERY_FAST -> 0
+        ServerSpeed.FAST -> 1
+        ServerSpeed.NORMAL -> 2
+        ServerSpeed.SLOW -> 3
     }
 
     suspend fun emit(
@@ -483,9 +529,12 @@ object StreamEngine {
                     mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
                     originalLang = originalLang,
                 )
+                val bridged = if (LocalStreamBridge.shouldBridge(playUrl)) {
+                    LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive) ?: playUrl
+                } else playUrl
                 onLink(newExtractorLink(
                     source = sourceLabel, name = label,
-                    url = playUrl, type = linkType,
+                    url = bridged, type = linkType,
                 ) {
                     referer = raw.referer ?: ""
                     this.quality = quality
@@ -901,6 +950,18 @@ object StreamEngine {
             val result = resolveMovy(spec, tmdbId, type, season, episode)
             if (result.isNotEmpty()) { okServer(spec, start, "movy api", result.size); return result }
             failServer(spec, "movy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "bollyflix") {
+            val result = resolveBollyflix(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "file index", result.size); return result }
+            failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "multimovies") {
+            val result = resolveMultimovies(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "embed index", result.size); return result }
+            failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "animeworld") {
@@ -2809,7 +2870,7 @@ object StreamEngine {
                 )
                 continue
             }
-            if (VIDEO_EXT.containsMatchIn(host)) {
+            if (VIDEO_EXT.containsMatchIn(host) || DIRECT_FILE_HOST_RE.containsMatchIn(host)) {
                 out += rawFile(spec, label.ifBlank { hostLabel }, host, referer, hostLang, size)
                 continue
             }
@@ -3003,6 +3064,192 @@ object StreamEngine {
     }
 
     private val LINK_HOST_RE = Regex("""links\.joshapp\.blog|mvlink\.blog""", RegexOption.IGNORE_CASE)
+
+    private suspend fun resolveBollyflix(
+        spec: ServerSpec,
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> {
+        val (title, year) = titleYear(tmdbId, type)
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        val candidates = (listOfNotNull(Domains.base("bollyflix")) +
+            listOf("https://new1.bollyflix.tours", "https://bollyflix.deal")).distinct()
+        var base = ""
+        var hits = emptyList<Pair<String, String>>()
+        for (candidate in candidates) {
+            val html = withTimeoutOrNull(12_000L) {
+                catching {
+                    app.get(
+                        "$candidate/search/${enc(title)}/page/1/",
+                        timeout = 12,
+                        headers = okHeaders(candidate),
+                    ).text
+                }.getOrNull()
+            }
+            if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
+            val found = (titleHits(html, candidate) + posterHits(html, candidate))
+                .distinctBy { it.first }
+            if (found.isNotEmpty()) { base = candidate; hits = found; break }
+            if (base.isBlank()) base = candidate
+        }
+        if (base.isBlank() || hits.isEmpty()) throw CleanMissException("no search hits")
+        val seasonPosts = if (type != "movie" && season > 0) {
+            hits.filter { seasonPackMatches(it.second, season) }
+                .sortedBy { TitleMatch.titleDistance(title, it.second) }
+                .map { it.first }
+        } else emptyList()
+        val posts = (seasonPosts + rankedPosts(hits, title, year)).distinct().take(6)
+        if (posts.isEmpty()) throw CleanMissException("no title match")
+        val result = firstSuccessParallel(posts, limit = posts.size.coerceAtMost(4)) { postUrl ->
+            bollyflixTryPost(spec, postUrl, type, season, episode)
+        }
+        return result.orEmpty().distinctBy { it.url }
+    }
+
+    private suspend fun bollyflixTryPost(
+        spec: ServerSpec,
+        postUrl: String,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream>? {
+        val post = fetchText(postUrl, postUrl) ?: return null
+        if (htmlLooksLikeChallenge(post)) return null
+        val links = (headingAnchorHits(post, postUrl, BOLLY_GATEWAY_RE) + fileHostLinks(post, postUrl))
+            .distinctBy { it.first }
+        val selected = episodeOrSeason(links, { "${it.second} ${it.first}" }, type, season, episode).take(8)
+        val out = mutableListOf<RawStream>()
+        for ((href, label) in selected) {
+            var pending = listOf(href to label)
+            val expanded = LinkedHashMap<String, String>()
+            repeat(3) {
+                val next = mutableListOf<Pair<String, String>>()
+                for ((url, tag) in pending) {
+                    if (DIRECT_FILE_HOST_RE.containsMatchIn(url)) {
+                        expanded.putIfAbsent(url, tag)
+                        continue
+                    }
+                    if (!BOLLY_GATEWAY_RE.containsMatchIn(url)) continue
+                    val page = fetchText(url, postUrl, timeoutSec = 10) ?: continue
+                    for ((found, foundTag) in harvestBollyLinks(page, url)) {
+                        if (DIRECT_FILE_HOST_RE.containsMatchIn(found)) expanded.putIfAbsent(found, tag.ifBlank { foundTag })
+                        else if (BOLLY_GATEWAY_RE.containsMatchIn(found)) next += found to tag
+                    }
+                }
+                pending = next.distinctBy { it.first }
+                if (pending.isEmpty()) return@repeat
+            }
+            if (expanded.isEmpty()) continue
+            val language = LinkNaming.languageLabel(label).ifBlank { releaseLanguageOf(label) }
+            val size = normalizeSizeToken(label)
+            out += hostStreams(spec, expanded.map { it.key to it.value }, label, postUrl, language, size)
+                .filter { it.qualityHint <= 0 || it.qualityHint >= 720 }
+            if (out.size >= MAX_FILE_LINKS) break
+        }
+        return out.takeIf { it.isNotEmpty() }?.distinctBy { it.url }
+    }
+
+    private fun harvestBollyLinks(html: String, base: String): List<Pair<String, String>> {
+        val text = html.replace("&amp;", "&")
+        val doc = Jsoup.parse(text, base)
+        val out = LinkedHashMap<String, String>()
+        doc.select("a[href]").forEach { a ->
+            val href = a.attr("abs:href").trim().replace("&amp;", "&")
+            if (!href.startsWith("http")) return@forEach
+            if (!DIRECT_FILE_HOST_RE.containsMatchIn(href) && !BOLLY_GATEWAY_RE.containsMatchIn(href)) return@forEach
+            out.putIfAbsent(href, a.text().trim())
+        }
+        Regex("""https?://[^\s"'<>\\]+""").findAll(text).forEach { m ->
+            val href = m.value.trimEnd('"', '\'', ',', ';').replace("&amp;", "&")
+            if (!href.startsWith("http")) return@forEach
+            if (!DIRECT_FILE_HOST_RE.containsMatchIn(href) && !BOLLY_GATEWAY_RE.containsMatchIn(href)) return@forEach
+            out.putIfAbsent(href, "")
+        }
+        return out.map { it.key to it.value }
+    }
+
+    private suspend fun resolveMultimovies(
+        spec: ServerSpec,
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> {
+        val (title, year) = titleYear(tmdbId, type)
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        val bases = (listOfNotNull(Domains.base("multimovies")) +
+            listOf("https://m1.multimovies.courses", "https://multimovies.wtf")).distinct()
+        var base = ""
+        var hits = emptyList<Pair<String, String>>()
+        for (candidate in bases) {
+            val html = withTimeoutOrNull(12_000L) {
+                catching {
+                    app.get("$candidate/search?q=${enc(title)}", timeout = 12, headers = okHeaders(candidate)).text
+                }.getOrNull()
+            }
+            if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
+            val found = (titleHits(html, candidate) + ariaHits(html, candidate) + posterHits(html, candidate))
+                .distinctBy { it.first }
+            if (found.isNotEmpty()) { base = candidate; hits = found; break }
+            if (base.isBlank()) base = candidate
+        }
+        if (base.isBlank() || hits.isEmpty()) throw CleanMissException("no search hits")
+        val posts = rankedPosts(hits, title, year)
+        if (posts.isEmpty()) throw CleanMissException("no title match")
+        for (postUrl in posts.take(2)) {
+            val post = fetchText(postUrl, base) ?: continue
+            if (htmlLooksLikeChallenge(post)) continue
+            val embeds = multimoviesEmbeds(post, postUrl).take(8)
+            if (embeds.isEmpty()) continue
+            val resolved = coroutineScope {
+                embeds.map { embed ->
+                    async {
+                        val embedSpec = spec.copy(
+                            id = "mm-embed",
+                            movieUrl = embed,
+                            tvUrl = embed,
+                            referer = postUrl,
+                            isJsonApi = false,
+                            timeoutSec = 15,
+                            recordHealth = false,
+                        )
+                        runCatching {
+                            withTimeoutOrNull(15_000L) {
+                                resolveOne(embedSpec, 0, null, type, season, episode, ServerIdType.TMDB)
+                            }.orEmpty()
+                        }.getOrDefault(emptyList())
+                    }
+                }.awaitAll().flatten()
+            }
+            val out = resolved.map {
+                it.copy(serverId = spec.id, serverName = spec.name, mediaLabel = title)
+            }.distinctBy { it.url }
+            if (out.isNotEmpty()) return out.take(MAX_FILE_LINKS)
+        }
+        throw CleanMissException("no embeds")
+    }
+
+    private fun multimoviesEmbeds(html: String, base: String): List<String> {
+        val text = html.replace("&amp;", "&")
+        val doc = Jsoup.parse(text, base)
+        val out = LinkedHashMap<String, Unit>()
+        doc.select("iframe[src], iframe[data-src]").forEach { iframe ->
+            val src = iframe.attr("abs:src").ifBlank { iframe.attr("data-src") }
+                .trim().replace("&amp;", "&")
+            if (src.startsWith("http") && MULTIMOVIES_EMBED_RE.containsMatchIn(src)) out[src] = Unit
+        }
+        Regex("""https?://[^\s"'<>\\]+""").findAll(text).forEach { m ->
+            val url = m.value.trimEnd('"', '\'', ',', ';').replace("&amp;", "&")
+            if (url.startsWith("http") && MULTIMOVIES_EMBED_RE.containsMatchIn(url)) out[url] = Unit
+        }
+        return out.keys.toList()
+    }
+
+    private fun htmlLooksLikeChallenge(html: String): Boolean =
+        html.contains("cf-chl", true) || html.contains("Just a moment", true) ||
+            html.contains("Enable JavaScript", true) && html.length < 20_000
 
     private suspend fun resolveLinkIndex(
         spec: ServerSpec,

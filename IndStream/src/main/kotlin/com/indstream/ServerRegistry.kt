@@ -4,6 +4,8 @@ enum class ServerIdType { TMDB, IMDB }
 
 enum class ServerSpeed { VERY_FAST, FAST, NORMAL, SLOW }
 
+enum class ServerTier { STREAMING, ANIME, DOWNLOAD }
+
 data class ServerSpec(
     val id: String,
     val name: String,
@@ -24,7 +26,15 @@ data class ServerSpec(
     val reliable: Boolean = false,
     val downloadFriendly: Boolean = false,
     val supports4k: Boolean = false,
+    val fallbackId: String? = null,
 ) {
+    val tier: ServerTier
+        get() = when {
+            animeOnly -> ServerTier.ANIME
+            downloadFriendly && !reliable -> ServerTier.DOWNLOAD
+            else -> ServerTier.STREAMING
+        }
+
     fun supportsImdb(type: String): Boolean =
         if (type == "movie") supportsImdbMovie else supportsImdbTv
 }
@@ -136,7 +146,27 @@ object ServerFarm {
             referer = "https://4khdhub.one/",
             hasSubtitles = false, timeoutSec = 70,
             speed = ServerSpeed.SLOW, downloadFriendly = true,
-            supports4k = true,
+            supports4k = true, fallbackId = "hdhub4u",
+        ),
+        ServerSpec(
+            id = "bollyflix", name = "Bollyflix",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://new1.bollyflix.tours/search/{id}/page/1/",
+            tvUrl = "https://new1.bollyflix.tours/search/{id}/page/1/",
+            referer = "https://new1.bollyflix.tours/",
+            hasSubtitles = false, timeoutSec = 60,
+            speed = ServerSpeed.SLOW, downloadFriendly = true,
+            supports4k = true, fallbackId = "multimovies",
+        ),
+        ServerSpec(
+            id = "multimovies", name = "MultiMovies",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://m1.multimovies.courses/search?q={id}",
+            tvUrl = "https://m1.multimovies.courses/search?q={id}",
+            referer = "https://m1.multimovies.courses/",
+            hasSubtitles = true, timeoutSec = 45,
+            speed = ServerSpeed.NORMAL, downloadFriendly = true,
+            supports4k = true, fallbackId = "vidrift",
         ),
         ServerSpec(
             id = "fsl", name = "FSL",
@@ -147,7 +177,7 @@ object ServerFarm {
             hasSubtitles = false, timeoutSec = 60,
             declaredLanguages = setOf("Hindi", "Tamil", "Telugu"),
             speed = ServerSpeed.SLOW, downloadFriendly = true,
-            supports4k = true,
+            supports4k = true, fallbackId = "hindmoviez",
         ),
         ServerSpec(
             id = "hindmoviez", name = "HindMoviez",
@@ -156,7 +186,7 @@ object ServerFarm {
             tvUrl = "https://hindmovie.one/",
             referer = "https://hindmovie.one/",
             hasSubtitles = false, timeoutSec = 60,
-            speed = ServerSpeed.SLOW, downloadFriendly = true,
+            speed = ServerSpeed.SLOW, downloadFriendly = true, fallbackId = "moviesdrive",
         ),
         ServerSpec(
             id = "hdhub4u", name = "HDHub4u",
@@ -166,7 +196,7 @@ object ServerFarm {
             referer = "https://new8.hdhub4u.cl/",
             hasSubtitles = false, timeoutSec = 60,
             speed = ServerSpeed.SLOW, downloadFriendly = true,
-            supports4k = true,
+            supports4k = true, fallbackId = "moviesdrive",
         ),
         ServerSpec(
             id = "moviesdrive", name = "MoviesDrive",
