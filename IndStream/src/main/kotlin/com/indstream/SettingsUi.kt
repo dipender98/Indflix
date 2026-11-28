@@ -1790,6 +1790,189 @@ object SettingsUi {
             "foryou", TONE_PRIMARY, forYouBody,
         )
 
+        val performanceBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
+            var selected = Settings.workerCount()
+            val choices = listOf(4, 8, 12, 16)
+            val chips = LinkedHashMap<Int, TextView>()
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            choices.forEach { count ->
+                val target = chip("$count workers")
+                chips[count] = target
+                row.addView(target)
+            }
+            add(content, row, 12)
+            fun priorityLabel(id: String): String =
+                if (id == Settings.PRIORITY_AUTO) "Automatic"
+                else ServerFarm.allServers.firstOrNull { it.id == id }?.name ?: "Automatic"
+
+            var priority = Settings.providerPriority()
+            fun paint() {
+                chips.forEach { (count, target) -> markChip(target, count == selected) }
+                setState("performance", "$selected workers · ${priorityLabel(priority)}", true)
+            }
+            paint()
+            chips.forEach { (count, target) ->
+                target.setOnClickListener {
+                    if (count == selected) return@setOnClickListener
+                    selected = count
+                    Settings.saveWorkerCount(context, count)
+                    paint()
+                }
+            }
+            add(
+                content,
+                option(
+                    "Streaming / download split",
+                    "Half the workers stream immediately; half work the download hosts in parallel.",
+                ).root,
+                10,
+            )
+
+            val priorityChip = chip(priorityLabel(priority))
+            markChip(priorityChip, true)
+            priorityChip.maxLines = 1
+            priorityChip.ellipsize = TextUtils.TruncateAt.END
+            priorityChip.maxWidth = dp(160)
+            priorityChip.setOnClickListener {
+                val panel = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(24), dp(28), dp(24), dp(24))
+                    background = rounded(SURFACE, 24)
+                }
+                val head = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val titles = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                titles.addView(label("Preferred provider", 21f, TEXT, medium = true))
+                titles.addView(
+                    label("This host starts first; the rest keep racing.", 14f, TEXT_DIM)
+                        .apply { setPadding(0, dp(4), 0, 0) },
+                )
+                head.addView(titles)
+                val close = iconButton("close", "Close")
+                head.addView(close)
+                panel.addView(head)
+
+                val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                lateinit var picker: Dialog
+                fun choice(id: String, name: String) {
+                    val active = id == Settings.providerPriority()
+                    val dot = View(context).apply {
+                        background = if (active) circle(CONTROL) else circle(Color.TRANSPARENT, 2, BORDER)
+                        layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(10) }
+                    }
+                    val labelText = if (id == Settings.PRIORITY_DEFAULT) "$name · default" else name
+                    list.addView(
+                        LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(14), dp(13), dp(14), dp(13))
+                            background = ripple(rounded(SURFACE_LOW, 14))
+                            isClickable = true
+                            isFocusable = true
+                            addView(dot)
+                            addView(
+                                label(labelText, 15f, if (active) TEXT else TEXT_DIM, medium = active),
+                                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                            )
+                            setOnClickListener {
+                                Settings.saveProviderPriority(context, id)
+                                priority = id
+                                priorityChip.text = priorityLabel(id)
+                                paint()
+                                picker.dismiss()
+                            }
+                        },
+                        LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ).apply { bottomMargin = dp(6) },
+                    )
+                }
+
+                choice(Settings.PRIORITY_AUTO, "Automatic")
+                ServerFarm.allServers.forEach { choice(it.id, it.name) }
+                val scroll = ScrollView(context).apply {
+                    overScrollMode = View.OVER_SCROLL_NEVER
+                    isVerticalScrollBarEnabled = false
+                    addView(list)
+                }
+                panel.addView(
+                    scroll,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(390),
+                    ).apply { topMargin = dp(16) },
+                )
+
+                picker = Dialog(context, android.R.style.Theme_Material_Dialog)
+                picker.setContentView(
+                    panel,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ),
+                )
+                picker.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                picker.window?.setDimAmount(0.6f)
+                picker.window?.setWindowAnimations(0)
+                picker.window?.setLayout(
+                    (context.resources.displayMetrics.widthPixels * 0.86f).roundToInt(),
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+                close.setOnClickListener { picker.dismiss() }
+                picker.show()
+                panel.alpha = 0f
+                panel.animate().alpha(1f).setDuration(200).withLayer().start()
+            }
+            val priorityRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(
+                    label("Preferred provider", 14f, TEXT_DIM),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(priorityChip)
+            }
+            add(content, priorityRow, 10)
+
+            fun paintPriority() {
+                priorityChip.text = priorityLabel(priority)
+                setState("performance", "$selected workers · ${priorityLabel(priority)}", true)
+            }
+            paintPriority()
+
+            scope.state = { "${Settings.workerCount()}|${Settings.providerPriority()}" }
+            scope.restore = {
+                val parts = scope.baseline?.split('|').orEmpty()
+                selected = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it in choices } ?: 4
+                priority = parts.getOrNull(1)?.takeIf {
+                    it == Settings.PRIORITY_AUTO || ServerFarm.allServers.any { spec -> spec.id == it }
+                } ?: Settings.PRIORITY_DEFAULT
+                Settings.saveWorkerCount(context, selected)
+                Settings.saveProviderPriority(context, priority)
+                chips.forEach { (count, target) -> markChip(target, count == selected) }
+                paintPriority()
+            }
+            scope.reset = {
+                selected = 4
+                priority = Settings.PRIORITY_DEFAULT
+                Settings.saveWorkerCount(context, 4)
+                Settings.saveProviderPriority(context, Settings.PRIORITY_DEFAULT)
+                chips.forEach { (count, target) -> markChip(target, count == selected) }
+                paintPriority()
+            }
+        }
+        sections += SectionSpec(
+            "performance", "Performance",
+            "Worker count and first provider",
+            "provider", TONE_PRIMARY, performanceBody,
+        )
+
         val serversBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
             val allServers = ServerFarm.allServers
             var enabledCount = allServers.count { Settings.serverEnabled(it.id) }

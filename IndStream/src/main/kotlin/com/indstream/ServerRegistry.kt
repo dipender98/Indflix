@@ -258,6 +258,17 @@ object ServerFarm {
             animeOnly = true, speed = ServerSpeed.FAST,
         ),
         ServerSpec(
+            id = "multinime", name = "MultiNime",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://multinime.site/",
+            tvUrl = "https://multinime.site/",
+            referer = "https://multinime.site/",
+            hasSubtitles = true, timeoutSec = 60,
+            declaredLanguages = setOf("Japanese", "English"),
+            animeOnly = true, speed = ServerSpeed.FAST,
+            reliable = true, supports4k = true,
+        ),
+        ServerSpec(
             id = "hianime", name = "HiAnime",
             idType = ServerIdType.TMDB,
             movieUrl = "https://hianime.at/search?keyword={id}",
