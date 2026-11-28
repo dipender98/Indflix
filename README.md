@@ -24,8 +24,11 @@ https://raw.githubusercontent.com/dipender98/Indflix/builds/repo.json
   Malayalam, Bengali, dual-audio; each stream is labelled with its
   actual audio language
 - 📺 **Full media support** — Movies, TV series, anime, anime movies,
-  cartoons
+  cartoons, plus NetNaija and Toonix sources
 - 🎯 **Quality gate** — streams below 720p filtered out; up to 4K
+- 🎨 **Artwork** — BetterPosters artwork when available, TMDB title logos and
+  YouTube trailers in the detail screen
+- 🧩 **Extra sources** — NetNaija and Toonix sit alongside the existing server farm
 
 ## License
 

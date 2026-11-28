@@ -792,6 +792,20 @@ object StreamEngine {
             failServer(spec, "vidlink returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
+        if (spec.id == "netnaija") {
+            val result = NetNaija.resolve(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "netnaija api", result.size); return result }
+            failServer(spec, "netnaija returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "toonix") {
+            val title = TmdbService.fetchMeta(tmdbId, type)?.name
+                ?: throw CleanMissException("no title for tmdb=$tmdbId (title-keyed API)")
+            val result = Toonix.resolve(spec, title, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "toonix payload", result.size); return result }
+            failServer(spec, "toonix returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
         if (spec.id == "moviebox") {
             val result = resolveMovieBox(spec, tmdbId, type, season, episode)
             if (result.isNotEmpty()) { okServer(spec, start, "moviebox", result.size); return result }
