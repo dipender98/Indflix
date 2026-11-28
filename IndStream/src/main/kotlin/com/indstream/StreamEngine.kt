@@ -20,9 +20,7 @@ import org.jsoup.Jsoup
 
 object StreamEngine {
 
-    private const val STREAMING_WORKERS = 4
     private const val ANIME_WORKERS = 2
-    private const val DOWNLOAD_WORKERS = 2
     private const val MAX_UNWRAP = 4
     private const val MAX_FILE_LINKS = 15
     private const val ANIMATION_GENRE_ID = 16
@@ -75,7 +73,7 @@ object StreamEngine {
     private val BOLLY_GATEWAY_RE =
         Regex("""(?i)(fastdlserver|linksmod|gdflix|hubcloud|hubdrive|gdshine|pixeldrain)""")
     private val MULTIMOVIES_EMBED_RE =
-        Regex("""(?i)(vidrift|vidbolt|vidout|modiplay|iqsmartgames|2embed|vidsrc|streamtape|filemoon|mixdrop|upcloud|streamwish|dood)""")
+        Regex("""(?i)(vidrift|vidbolt|vidout|modiplay|iqsmartgames|2embed|vidsrc|streamtape|filemoon|mixdrop|upcloud|streamwish|dood|moviesnexus)""")
     private val QUALITY_TEXT_RE = Regex("""(?i)\b(2160p|1440p|1080p|720p|480p|4k)\b""")
     private val HUB_LANG_RE =
         Regex("""(?i)\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|dual|multi)\b""")
@@ -134,6 +132,7 @@ object StreamEngine {
         val extraHeaders: Map<String, String> = emptyMap(),
         val isDash: Boolean = false,
         val subtitles: List<SubtitleKit.Track> = emptyList(),
+        val obfuscationKey: String? = null,
     )
 
     private data class SubjectRef(
@@ -195,18 +194,23 @@ object StreamEngine {
             }
         }
         if (servers.isEmpty()) return
+        val totalWorkers = Settings.workerCount()
+        val streamingWorkers = totalWorkers / 2
         val semaphores = mapOf(
-            ServerTier.STREAMING to Semaphore(STREAMING_WORKERS),
-            ServerTier.ANIME to Semaphore(ANIME_WORKERS),
-            ServerTier.DOWNLOAD to Semaphore(DOWNLOAD_WORKERS),
+            ServerTier.STREAMING to Semaphore(streamingWorkers),
+            ServerTier.ANIME to Semaphore(ANIME_WORKERS.coerceAtMost(totalWorkers)),
+            ServerTier.DOWNLOAD to Semaphore(totalWorkers - streamingWorkers),
         )
         val tierRank = mapOf(
             ServerTier.STREAMING to 0,
             ServerTier.ANIME to 1,
             ServerTier.DOWNLOAD to 2,
         )
+        val preferredProvider = Settings.providerPriority()
+            .takeIf { it != Settings.PRIORITY_AUTO }
         val orderedServers = servers.sortedWith(
-            compareBy<ServerSpec> { tierRank[it.tier] ?: 3 }
+            compareByDescending<ServerSpec> { it.id == preferredProvider }
+                .thenBy { tierRank[it.tier] ?: 3 }
                 .thenBy { speedRank(it.speed) },
         )
         coroutineScope {
@@ -529,8 +533,8 @@ object StreamEngine {
                     mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
                     originalLang = originalLang,
                 )
-                val bridged = if (LocalStreamBridge.shouldBridge(playUrl)) {
-                    LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive) ?: playUrl
+                val bridged = if (LocalStreamBridge.shouldBridge(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey)) {
+                    LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey) ?: playUrl
                 } else playUrl
                 onLink(newExtractorLink(
                     source = sourceLabel, name = label,
@@ -620,6 +624,7 @@ object StreamEngine {
     }
 
     private suspend fun fetchMasterText(raw: RawStream, timeoutSec: Int = 3): String? {
+        if (!raw.obfuscationKey.isNullOrBlank()) return raw.inlineManifest
         val headers = LinkedHashMap<String, String>()
         headers.putAll(raw.extraHeaders)
         if (!headers.containsKey("Referer") && !raw.referer.isNullOrBlank()) headers["Referer"] = raw.referer
@@ -795,6 +800,13 @@ object StreamEngine {
 
         if (spec.animeOnly && !isAnimationTitle(tmdbId, type)) {
             failServer(spec, "not an animation title (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+
+        if (spec.id == "multinime") {
+            val result = MultiNime.resolve(tmdbId, type, season, episode, spec.name)
+            if (result.isNotEmpty()) { okServer(spec, start, "multinime flixcloud", result.size); return result }
+            failServer(spec, "multinime returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -2424,6 +2436,24 @@ object StreamEngine {
         return out.map { it.key to it.value }
     }
 
+    internal fun multimoviesApiHits(jsonText: String, base: String): List<Pair<String, String>> {
+        val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: return emptyList()
+        val out = LinkedHashMap<String, String>()
+        val arrays = listOf("results", "movies", "tv_shows")
+        arrays.forEach { key ->
+            val arr = root.optJSONArray(key) ?: return@forEach
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val path = item.optString("url").trim()
+                val title = item.optString("title").trim()
+                if (path.isBlank() || title.isBlank()) continue
+                val href = if (path.startsWith("http")) path else base.trimEnd('/') + "/" + path.trimStart('/')
+                out.putIfAbsent(href, title)
+            }
+        }
+        return out.map { it.key to it.value }
+    }
+
     internal fun titleHits(html: String, base: String): List<Pair<String, String>> {
         val doc = Jsoup.parse(html, base)
         val out = LinkedHashMap<String, String>()
@@ -3184,6 +3214,14 @@ object StreamEngine {
         var base = ""
         var hits = emptyList<Pair<String, String>>()
         for (candidate in bases) {
+            val apiJson = withTimeoutOrNull(12_000L) {
+                catching {
+                    app.get("$candidate/api/search?q=${enc(title)}&limit=20", timeout = 12, headers = okHeaders(candidate)).text
+                }.getOrNull()
+            }
+            val apiHits = apiJson?.takeIf { !htmlLooksLikeChallenge(it) }
+                ?.let { multimoviesApiHits(it, candidate) }.orEmpty()
+            if (apiHits.isNotEmpty()) { base = candidate; hits = apiHits; break }
             val html = withTimeoutOrNull(12_000L) {
                 catching {
                     app.get("$candidate/search?q=${enc(title)}", timeout = 12, headers = okHeaders(candidate)).text
@@ -4158,8 +4196,7 @@ object StreamEngine {
             null
         }
         val genres = meta?.genreIds
-        if (genres.isNullOrEmpty()) return true
-        return genres.contains(ANIMATION_GENRE_ID)
+        return genres?.contains(ANIMATION_GENRE_ID) == true
     }
 
     private const val ANIME_CATALOG = "https://watchanimeworld.one"

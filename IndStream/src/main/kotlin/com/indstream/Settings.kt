@@ -29,6 +29,8 @@ object Settings {
     private const val STREMIO_NUVIO_ADDONS = "stremio_addons"
     private const val STREMIO_NUVIO_OFF_PREFIX = "stremio_off_"
     private const val SHUFFLE_ROWS = "shuffle_rows"
+    private const val WORKER_COUNT = "worker_count"
+    private const val PROVIDER_PRIORITY = "provider_priority"
     private const val M3U_ENABLED = "m3u_enabled"
     private const val M3U_SOURCES = "m3u_sources"
     private const val BETTER_POSTERS = "better_posters"
@@ -600,6 +602,67 @@ object Settings {
             } ?: true
         }
         return betterPostersCached == true
+    }
+
+    const val PRIORITY_AUTO = "auto"
+    const val PRIORITY_DEFAULT = "moviebox"
+
+    @Volatile
+    private var providerPriorityCached: String? = null
+
+    fun providerPriority(): String {
+        if (providerPriorityCached == null) {
+            val saved = appContext?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getString(PROVIDER_PRIORITY, PRIORITY_DEFAULT)
+                }.getOrNull()
+            }.orEmpty()
+            providerPriorityCached = when {
+                saved == PRIORITY_AUTO -> PRIORITY_AUTO
+                ServerFarm.allServers.any { it.id == saved } -> saved
+                else -> PRIORITY_DEFAULT
+            }
+        }
+        return providerPriorityCached ?: PRIORITY_DEFAULT
+    }
+
+    fun saveProviderPriority(context: Context, id: String) {
+        val clean = id.takeIf { it == PRIORITY_AUTO || ServerFarm.allServers.any { spec -> spec.id == it } }
+            ?: PRIORITY_DEFAULT
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(PROVIDER_PRIORITY, clean).apply()
+        }
+        providerPriorityCached = clean
+        appContext = context.applicationContext
+    }
+
+    @Volatile
+    private var workerCountCached: Int? = null
+
+    fun workerCount(): Int {
+        if (workerCountCached == null) {
+            val ctx = appContext
+            val raw = ctx?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getInt(WORKER_COUNT, 4)
+                }.getOrDefault(4)
+            } ?: 4
+            workerCountCached = raw.takeIf { it in setOf(4, 8, 12, 16) } ?: 4
+        }
+        return workerCountCached ?: 4
+    }
+
+    fun saveWorkerCount(context: Context, count: Int) {
+        val clean = count.takeIf { it in setOf(4, 8, 12, 16) } ?: 4
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(WORKER_COUNT, clean).apply()
+        }
+        workerCountCached = clean
+        appContext = context.applicationContext
     }
 
     fun saveBetterPostersEnabled(context: Context, on: Boolean) {

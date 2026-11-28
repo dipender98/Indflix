@@ -32,6 +32,7 @@ object LocalStreamBridge {
         val url: String,
         val headers: Map<String, String>,
         val manifest: Boolean,
+        val xorKey: ByteArray?,
     )
 
     private val entries = ConcurrentHashMap<String, Source>()
@@ -40,10 +41,17 @@ object LocalStreamBridge {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var port: Int = -1
 
-    fun shouldBridge(url: String?): Boolean {
+    fun shouldBridge(
+        url: String?,
+        headers: Map<String, String> = emptyMap(),
+        manifest: Boolean = false,
+        obfuscationKey: String? = null,
+    ): Boolean {
         val text = url?.trim().orEmpty()
         if (!text.startsWith("http://", true) && !text.startsWith("https://", true)) return false
         if (text.contains("127.0.0.1", true) || text.contains("localhost", true)) return false
+        if (!obfuscationKey.isNullOrBlank()) return true
+        if (manifest && headers.any { (k, v) -> k.equals("Referer", true) && v.isNotBlank() }) return true
         return text.contains("workers.dev", true) ||
             text.contains("hlsfasthub", true) ||
             text.contains("busycdn.instadl", true) ||
@@ -51,25 +59,42 @@ object LocalStreamBridge {
             text.contains("drivebot.sbs", true)
     }
 
-    fun register(url: String, headers: Map<String, String>, manifest: Boolean): String? {
+    fun register(
+        url: String,
+        headers: Map<String, String>,
+        manifest: Boolean,
+        obfuscationKey: String? = null,
+    ): String? {
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
-        val key = keyOf(url, manifest)
-        entries[key] = Source(url, headers.filterValues { it.isNotBlank() }, manifest)
+        val key = keyOf(url, manifest, obfuscationKey)
+        entries[key] = Source(url, headers.filterValues { it.isNotBlank() }, manifest, xorKeyOf(obfuscationKey))
         trim()
         val bound = ensureServer() ?: return null
         return "http://$HOST:$bound/${if (manifest) "m" else "r"}/$key"
     }
 
-    private fun registerChild(url: String, headers: Map<String, String>, manifest: Boolean): String? {
+    private fun registerChild(
+        url: String,
+        headers: Map<String, String>,
+        manifest: Boolean,
+        obfuscationKey: String?,
+    ): String? {
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
-        val key = keyOf(url, manifest)
-        entries[key] = Source(url, headers.filterValues { it.isNotBlank() }, manifest)
+        val key = keyOf(url, manifest, obfuscationKey)
+        entries[key] = Source(url, headers.filterValues { it.isNotBlank() }, manifest, xorKeyOf(obfuscationKey))
         val bound = port.takeIf { it > 0 } ?: return null
         return "http://$HOST:$bound/${if (manifest) "m" else "r"}/$key"
     }
 
-    private fun keyOf(url: String, manifest: Boolean): String =
-        Integer.toHexString((url + if (manifest) "|m" else "|r").hashCode())
+    private fun xorKeyOf(raw: String?): ByteArray? =
+        raw?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+
+    private fun keyOf(url: String, manifest: Boolean, obfuscationKey: String?): String {
+        val suffix = if (manifest) "|m" else "|r"
+        return Integer.toHexString((url + suffix + obfuscationKey.orEmpty()).hashCode())
+    }
 
     private fun looksLikeManifest(url: String): Boolean =
         url.contains(".m3u8", true) || url.contains(".mpd", true)
@@ -132,11 +157,21 @@ object LocalStreamBridge {
             val request = request(source.url, source.headers, null)
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
-                val text = response.body.string()
+                val raw = response.body.bytes()
+                val bytes = source.xorKey?.let { key ->
+                    val trimmed = String(raw, StandardCharsets.US_ASCII).trim()
+                    if (trimmed.startsWith("#EXTM3U") || trimmed.startsWith("<MPD")) {
+                        raw
+                    } else {
+                        runCatching { android.util.Base64.decode(trimmed, android.util.Base64.DEFAULT) }
+                            .getOrNull()?.let { xor(it, key) } ?: raw
+                    }
+                } ?: raw
+                val text = bytes.toString(StandardCharsets.UTF_8)
                 val base = response.request.url.toString()
                 val rewritten = when {
-                    text.contains("#EXTM3U", true) -> rewriteHls(text, base, source.headers)
-                    text.contains("<MPD", true) -> rewriteDash(text, base, source.headers)
+                    text.contains("#EXTM3U", true) -> rewriteHls(text, base, source.headers, source.xorKey)
+                    text.contains("<MPD", true) -> rewriteDash(text, base, source.headers, source.xorKey)
                     else -> null
                 }
                 rewritten
@@ -194,37 +229,60 @@ object LocalStreamBridge {
             if (!range.isNullOrBlank()) header("Range", range)
         }.build()
 
-    private fun rewriteHls(text: String, base: String, headers: Map<String, String>): String =
+    private fun xor(bytes: ByteArray, key: ByteArray): ByteArray {
+        if (key.isEmpty()) return bytes
+        return ByteArray(bytes.size) { i -> (bytes[i].toInt() xor key[i % key.size].toInt()).toByte() }
+    }
+
+    private fun rewriteHls(
+        text: String,
+        base: String,
+        headers: Map<String, String>,
+        xorKey: ByteArray?,
+    ): String =
         text.lineSequence().joinToString("\n") { raw ->
             val line = raw.trimEnd('\r')
             val trimmed = line.trim()
             when {
                 trimmed.isEmpty() -> line
-                trimmed.startsWith("#") -> rewriteTag(line, base, headers)
+                trimmed.startsWith("#") -> rewriteTag(line, base, headers, xorKey)
                 else -> {
                     val child = ManifestKit.resolveUrl(base, trimmed)
-                    registerChild(child, headers, looksLikeManifest(child)) ?: trimmed
+                    registerChild(child, headers, looksLikeManifest(child), xorKeyBase64(xorKey)) ?: trimmed
                 }
             }
         }
 
-    private fun rewriteDash(text: String, base: String, headers: Map<String, String>): String =
+    private fun rewriteDash(
+        text: String,
+        base: String,
+        headers: Map<String, String>,
+        xorKey: ByteArray?,
+    ): String =
         text.replace(Regex("""\b(media|initialization|sourceURL|href)="([^"]+)"""")) { match ->
             val child = ManifestKit.resolveUrl(base, match.groupValues[2])
-            val local = registerChild(child, headers, looksLikeManifest(child))
+            val local = registerChild(child, headers, looksLikeManifest(child), xorKeyBase64(xorKey))
             if (local == null) match.value else "${match.groupValues[1]}=\"$local\""
         }.replace(Regex("""<BaseURL>([^<]+)</BaseURL>""")) { match ->
             val child = ManifestKit.resolveUrl(base, match.groupValues[1])
-            val local = registerChild(child, headers, looksLikeManifest(child))
+            val local = registerChild(child, headers, looksLikeManifest(child), xorKeyBase64(xorKey))
             if (local == null) match.value else "<BaseURL>$local</BaseURL>"
         }
 
-    private fun rewriteTag(line: String, base: String, headers: Map<String, String>): String =
+    private fun rewriteTag(
+        line: String,
+        base: String,
+        headers: Map<String, String>,
+        xorKey: ByteArray?,
+    ): String =
         Regex("""(\bURI=")([^"]+)(")""", RegexOption.IGNORE_CASE).replace(line) { match ->
             val child = ManifestKit.resolveUrl(base, match.groupValues[2])
-            val local = registerChild(child, headers, looksLikeManifest(child))
+            val local = registerChild(child, headers, looksLikeManifest(child), xorKeyBase64(xorKey))
             if (local == null) match.value else match.groupValues[1] + local + match.groupValues[3]
         }
+
+    private fun xorKeyBase64(key: ByteArray?): String? =
+        key?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
 
     private fun writeEmpty(clientSocket: Socket, status: String) {
         runCatching {

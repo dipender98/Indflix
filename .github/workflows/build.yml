@@ -54,7 +54,7 @@ jobs:
           ./gradlew make makePluginsJson --stacktrace --no-daemon
           find . -name '*.cs3' -exec cp {} $GITHUB_WORKSPACE/builds/ \;
           find . -name 'plugins.json' -exec cp {} $GITHUB_WORKSPACE/builds/ \;
-          cp repo.json $GITHUB_WORKSPACE/builds/repo.json
+          sed "s#https://raw.githubusercontent.com/[^/]*/[^/]*/builds#https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/builds#" repo.json > $GITHUB_WORKSPACE/builds/repo.json
 
       - name: Push builds
         run: |
