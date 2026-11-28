@@ -1554,6 +1554,7 @@ object SettingsUi {
                 "Better posters",
                 "Use BetterPosters (btttr.cc) artwork when available; TMDB remains the fallback.",
             )
+            posterOpt.dot.visibility = View.GONE
             val toggle = smallToggleState(Settings.betterPostersEnabled()) { on ->
                 Settings.saveBetterPostersEnabled(context, on)
                 paintOption(posterOpt, on)
