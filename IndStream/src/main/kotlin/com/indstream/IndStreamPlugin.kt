@@ -456,7 +456,7 @@ class IndStreamProvider : MainAPI() {
         val dataUrl = if (effectiveTmdbId != null) TmdbUrlParser.tmdbUrl(effectiveTmdbId, type, resolvedImdb)
         else TmdbUrlParser.imdbUrl(resolvedImdb ?: return@coroutineScope null, type, null)
         val isMovie = type == "movie"
-        val art = effectiveTmdbId?.let {
+        val art = effectiveTmdbId?.takeIf { Settings.betterPostersEnabled() }?.let {
             withTimeoutOrNull(3000L) { Btttr.meta(it, type) }
         }
         val displayPoster = art?.poster ?: poster
