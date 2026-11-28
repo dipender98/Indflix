@@ -3,7 +3,6 @@
   "description": "Fast and Multi-Language Provider",
   "manifestVersion": 1,
   "pluginLists": [
-    "https://raw.githubusercontent.com/dipender98/Indflix/builds/plugins.json"
+    "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/plugins.json"
   ]
 }
-
