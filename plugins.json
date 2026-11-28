@@ -2,14 +2,14 @@
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/IndStream.cs3",
         "status": 1,
-        "version": 127,
+        "version": 128,
         "name": "IndStream",
         "internalName": "IndStream",
         "authors": [
             "Indflix"
         ],
         "description": "Federated embed-server resolver keyed by TMDB/IMDB id. Races dozens of independent HLS/DASH servers, picks the fastest CDN per title, and exposes multi-language audio + per-quality links.",
-        "fileSize": 422497,
+        "fileSize": 436310,
         "repositoryUrl": "https://github.com/senpaiorbit/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -19,7 +19,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/senpaiorbit/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-dd47afbedf6d624a867ed540bdad81c9a93cf020ca1c6d3d159cc9cc3386cbca"
+        "fileHash": "sha256-a6813686a45319706a65aa3cbfa7de0d877586b0286c9d108ca22e9c897cbb4c"
     },
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/Multimovies.cs3",
