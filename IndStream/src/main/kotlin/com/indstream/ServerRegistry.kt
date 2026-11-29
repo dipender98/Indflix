@@ -71,6 +71,15 @@ object ServerFarm {
             speed = ServerSpeed.FAST,
         ),
         ServerSpec(
+            id = "cineverse", name = "CineStream",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://rozgarlelo.modiplay.xyz/embed/tmdb/movie?id={id}",
+            tvUrl = "https://rozgarlelo.modiplay.xyz/embed/tmdb/tv?id={id}&s={season}&e={episode}",
+            referer = "https://rozgarlelo.modiplay.xyz/",
+            hasSubtitles = false, timeoutSec = 30,
+            speed = ServerSpeed.FAST,
+        ),
+        ServerSpec(
             id = "vidly", name = "Vidly",
             idType = ServerIdType.TMDB,
             movieUrl = "https://vidly.pro/embed/movie/{id}",

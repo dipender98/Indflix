@@ -55,6 +55,7 @@ object HttpKit {
         referer: String? = null,
         extraHeaders: Map<String, String> = emptyMap(),
         timeoutSec: Long = 2,
+        strict: Boolean = false,
     ): Boolean? = withTimeoutOrNull((timeoutSec + 1) * 1000L) {
         attempt {
             val headers = LinkedHashMap<String, String>().apply {
@@ -67,6 +68,7 @@ object HttpKit {
             when {
                 code == 404 || code == 410 -> false
                 code in 200..399 || code == 416 -> true
+                strict -> false
                 else -> null
             }
         }
