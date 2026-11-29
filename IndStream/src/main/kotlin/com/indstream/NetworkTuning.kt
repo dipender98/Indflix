@@ -31,7 +31,6 @@ object NetworkTuning {
 object GitHubProxy {
     private const val PROXY_BASE = "https://ghproxy.net/"
     private val HOSTS = setOf(
-        "github.com",
         "raw.githubusercontent.com",
         "objects.githubusercontent.com",
         "codeload.github.com",

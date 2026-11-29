@@ -18,11 +18,11 @@ class NetworkTuningTest {
     }
 
     @Test
-    fun githubProxyRewritesRawAndWebGithubUrls() {
+    fun githubProxyRewritesPublicRawGithubUrls() {
         val raw = "https://raw.githubusercontent.com/dipender98/Indflix/main/repo.json"
-        val web = "https://github.com/dipender98/Indflix/raw/main/repo.json"
+        val gist = "https://gist.githubusercontent.com/user/id/raw/file.txt"
         assertTrue(GitHubProxy.rewrite(raw, enabled = true).startsWith("https://ghproxy.net/"))
-        assertTrue(GitHubProxy.rewrite(web, enabled = true).startsWith("https://ghproxy.net/"))
+        assertTrue(GitHubProxy.rewrite(gist, enabled = true).startsWith("https://ghproxy.net/"))
         assertEquals(
             GitHubProxy.rewrite(raw, enabled = true),
             GitHubProxy.rewrite(GitHubProxy.rewrite(raw, enabled = true), enabled = true),
