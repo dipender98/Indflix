@@ -46,21 +46,32 @@ object LocalStreamBridge {
         headers: Map<String, String> = emptyMap(),
         manifest: Boolean = false,
         obfuscationKey: String? = null,
+        required: Boolean = false,
     ): Boolean {
         val text = url?.trim().orEmpty()
         if (!text.startsWith("http://", true) && !text.startsWith("https://", true)) return false
         if (text.contains("127.0.0.1", true) || text.contains("localhost", true)) return false
-        if (!obfuscationKey.isNullOrBlank()) return true
-        if (manifest && headers.any { (k, v) -> k.equals("Referer", true) && v.isNotBlank() }) return true
+        if (required || !obfuscationKey.isNullOrBlank()) return true
+        val hasAuthHeader = headers.any { (k, v) ->
+            v.isNotBlank() && !k.equals("User-Agent", true) &&
+                (k.equals("Cookie", true) || k.equals("Authorization", true))
+        }
+        if (hasAuthHeader) return true
         val signed = Regex("""[?&](sign|signature|token|expires|key|hdnts|auth)=[^&]+""").containsMatchIn(text)
         if (!manifest && signed && headers.any { (k, v) -> !k.equals("User-Agent", true) && v.isNotBlank() }) {
             return true
         }
-        return text.contains("workers.dev", true) ||
+        val adaptive = manifest || text.contains(".m3u8", true) ||
+            text.contains(".mpd", true) || text.contains("/hls/", true)
+        return adaptive && (text.contains("workers.dev", true) ||
             text.contains("hlsfasthub", true) ||
             text.contains("busycdn.instadl", true) ||
             text.contains("instadl.", true) ||
-            text.contains("drivebot.sbs", true)
+            text.contains("drivebot.sbs", true))
+    }
+
+    fun prewarm() {
+        ensureServer()
     }
 
     fun register(
@@ -103,6 +114,7 @@ object LocalStreamBridge {
     private fun looksLikeManifest(url: String): Boolean {
         val clean = url.substringBefore('?').substringBefore('#').lowercase()
         if (clean.contains(".m3u8") || clean.contains(".mpd") || clean.endsWith(".txt")) return true
+        if (clean.contains("/api/stream/")) return !clean.substringAfterLast('/').contains('.')
         // Some mirrors serve HLS variants from token paths without an extension.
         return clean.contains("/m/") ||
             (clean.contains("/hls/") && !clean.substringAfterLast('/').contains('.'))

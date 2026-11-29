@@ -134,6 +134,7 @@ object StreamEngine {
         val isDash: Boolean = false,
         val subtitles: List<SubtitleKit.Track> = emptyList(),
         val obfuscationKey: String? = null,
+        val requiresBridge: Boolean = false,
     )
 
     private data class SubjectRef(
@@ -550,7 +551,10 @@ object StreamEngine {
                     mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
                     originalLang = originalLang,
                 )
-                val bridged = if (LocalStreamBridge.shouldBridge(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey)) {
+                val bridged = if (LocalStreamBridge.shouldBridge(
+                        playUrl, linkHeaders, isAdaptive, raw.obfuscationKey, raw.requiresBridge,
+                    )
+                ) {
                     LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey) ?: playUrl
                 } else playUrl
                 onLink(newExtractorLink(
@@ -5250,12 +5254,9 @@ object StreamEngine {
     }
 
     private val IMAGE_SEGMENT = Regex("""\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
-    private val MEDIA_SEGMENT = Regex("""\.(?:ts|m4s|mp4|webm|mkv|aac|m4a|mp3)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
 
     private fun isImageSegment(value: String): Boolean =
         IMAGE_SEGMENT.containsMatchIn(value) || gdMirrorAdMarker.containsMatchIn(value)
-
-    private fun isMediaSegment(value: String): Boolean = MEDIA_SEGMENT.containsMatchIn(value)
 
     private fun knownImageHls(raw: RawStream): Boolean {
         val u = raw.url.lowercase()
@@ -5277,21 +5278,26 @@ object StreamEngine {
             originOf(raw.referer ?: headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
                 ?.let { headers["Origin"] = it }
         }
-        val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return false
+        val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return true
         val playlist = ManifestKit.parseMaster(playlistText, raw.url) ?: return false
         val variant = playlist.variants.maxByOrNull { it.height } ?: return false
-        val child = fetchText(variant.url, raw.referer, 5, headers) ?: return false
+        val child = fetchText(variant.url, raw.referer, 5, headers) ?: return true
         val first = child.lineSequence().map { it.trim() }
-            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return false
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return true
         if (isImageSegment(first)) return true
-        if (isMediaSegment(first)) return false
-        val type = withTimeoutOrNull(3_500L) {
+        val probe = withTimeoutOrNull(4_000L) {
             catching {
-                app.get(first, timeout = 4, headers = headers + ("Range" to "bytes=0-15"))
-                    .headers["Content-Type"]
+                val response = app.get(
+                    first, timeout = 4,
+                    headers = headers + ("Range" to "bytes=0-15"),
+                )
+                Triple(response.code, response.headers["Content-Type"].orEmpty(), response)
             }.getOrNull()
-        }
-        return type?.startsWith("image/", ignoreCase = true) == true
+        } ?: return true
+        val code = probe.first
+        val type = probe.second.lowercase()
+        if (code !in 200..299) return true
+        return type.startsWith("image/") || type.contains("text/html") || type.contains("application/json")
     }
 
     private val gdMirrorAdMarker = Regex(

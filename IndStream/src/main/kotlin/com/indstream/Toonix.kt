@@ -83,6 +83,7 @@ object Toonix {
                 mediaLabel = title,
                 isDash = dash,
                 extraHeaders = mapOf("User-Agent" to HttpKit.userAgent, "Referer" to REFERER),
+                requiresBridge = hls,
             )
         }
 

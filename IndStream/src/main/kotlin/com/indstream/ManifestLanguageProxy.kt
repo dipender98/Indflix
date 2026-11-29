@@ -21,6 +21,10 @@ object ManifestLanguageProxy {
 
     private const val HOST = "127.0.0.1"
 
+    fun prewarm() {
+        ensureServer()
+    }
+
     fun urlFor(master: String, baseUrl: String, language: String? = null): String? {
         val target = language?.trim()?.takeIf { it.isNotBlank() }
         val rewritten = rewrittenManifest(master, baseUrl, target) ?: return null

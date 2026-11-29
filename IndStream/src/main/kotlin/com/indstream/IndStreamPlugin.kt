@@ -34,6 +34,8 @@ class IndStream : Plugin() {
         Settings.init(context)
         registerMainAPI(IndStreamProvider())
         openSettings = { ctx -> Settings.openSettings(ctx) }
+        LocalStreamBridge.prewarm()
+        ManifestLanguageProxy.prewarm()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             HttpKit.attempt { StreamEngine.prewarmMovieBoxToken() }
         }
