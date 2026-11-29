@@ -2,14 +2,14 @@
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/IndStream.cs3",
         "status": 1,
-        "version": 131,
+        "version": 132,
         "name": "IndStream",
         "internalName": "IndStream",
         "authors": [
             "Indflix"
         ],
         "description": "Federated embed-server resolver keyed by TMDB/IMDB id. Races dozens of independent HLS/DASH servers, picks the fastest CDN per title, and exposes multi-language audio + per-quality links.",
-        "fileSize": 456939,
+        "fileSize": 464699,
         "repositoryUrl": "https://github.com/senpaiorbit/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -19,19 +19,19 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-56766a31bb03c773df5b61f56e3d67b25a527b02cd9aaf235ce93b02b6f42f36"
+        "fileHash": "sha256-54cfaa1d799456a3c70123ab09944d9c0480a60d1c540eb0bb8342d79f7acfef"
     },
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/Multimovies.cs3",
         "status": 1,
-        "version": 52,
+        "version": 53,
         "name": "Multimovies",
         "internalName": "Multimovies",
         "authors": [
             "Indflix"
         ],
         "description": "Fast and Multi-Language Provider",
-        "fileSize": 134370,
+        "fileSize": 134413,
         "repositoryUrl": "https://github.com/senpaiorbit/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -43,7 +43,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Multimovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-37495cdc8e5def8f18b055e6596e92087402ff550d958e8d9bb82a527ca9c24c"
+        "fileHash": "sha256-33a4c8490b9cf5dd37ceb316020f81b0007037af864eb487c9285ad93cedeb17"
     },
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/Vegamovies.cs3",
@@ -64,6 +64,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-b048fa72e5f6a0c1c04e43a3e54abadd5d30c681eec743ccb5007e7eec9a3d5f"
+        "fileHash": "sha256-69ffd6422637783959c75c2247c9d9fd9de5a9dcafdf0220f375fb11f086275e"
     }
 ]
