@@ -28,6 +28,20 @@ class BandwidthTest {
     }
 
     @Test
+    fun defaultRateIsTwoMegabytesPerSecond() {
+        assertEquals(2L * 1024L * 1024L, ScrapeBandwidth.rateBytesPerSecond())
+    }
+
+    @Test
+    fun rateLimiterThrottlesAboveTheConfiguredRate() {
+        ScrapeBandwidth.resetForTests()
+        val started = System.nanoTime()
+        ScrapeBandwidth.throttle(128L * 1024L, 2L * 1024L * 1024L)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+        assertTrue(elapsedMs >= 40L, "expected throttling, took ${elapsedMs}ms")
+    }
+
+    @Test
     fun rollingBudgetRefusesMoreBytes() {
         ScrapeBandwidth.resetForTests()
         assertTrue(ScrapeBandwidth.hasBudget())

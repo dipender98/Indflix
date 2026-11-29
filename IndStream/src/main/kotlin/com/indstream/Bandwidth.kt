@@ -24,6 +24,10 @@ object ScrapeBandwidth {
     private var windowStartedAt = 0L
     private var windowUsed = 0L
 
+    private val rateLock = Any()
+    private var nextAvailableNanos = 0L
+    private var lastRate = -1L
+
     private val EXEMPT_HOSTS = setOf(
         "api.themoviedb.org",
         "image.tmdb.org",
@@ -76,6 +80,35 @@ object ScrapeBandwidth {
         windowUsed + bytes.coerceAtLeast(0L) <= MAX_WINDOW_BYTES
     }
 
+    internal fun rateBytesPerSecond(): Long {
+        val mbps = Settings.bandwidthLimitMbps()
+        return if (mbps <= 0) 0L else mbps.toLong() * 1024L * 1024L
+    }
+
+    /** Shared token-bucket reservation so parallel scrapes share one limit. */
+    internal fun throttle(bytes: Long, bytesPerSecond: Long) {
+        if (bytes <= 0L || bytesPerSecond <= 0L) return
+        val waitUntil: Long
+        synchronized(rateLock) {
+            val now = System.nanoTime()
+            if (lastRate != bytesPerSecond || nextAvailableNanos < now) {
+                lastRate = bytesPerSecond
+                nextAvailableNanos = now
+            }
+            val start = maxOf(now, nextAvailableNanos)
+            waitUntil = start + bytes * 1_000_000_000L / bytesPerSecond
+            nextAvailableNanos = waitUntil
+        }
+        val waitMs = (waitUntil - System.nanoTime()) / 1_000_000L
+        if (waitMs > 0L) {
+            try {
+                Thread.sleep(waitMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
     internal fun charge(bytes: Long): Boolean {
         if (bytes <= 0L) return true
         return synchronized(budgetLock) {
@@ -93,7 +126,11 @@ object ScrapeBandwidth {
         }
     }
 
-    internal fun limited(source: Source, onCharge: (Long) -> Boolean = ::charge): Source =
+    internal fun limited(
+        source: Source,
+        bytesPerSecond: Long = 0L,
+        onCharge: (Long) -> Boolean = ::charge,
+    ): Source =
         object : ForwardingSource(source) {
             private var read = 0L
             private var exhausted = false
@@ -105,6 +142,7 @@ object ScrapeBandwidth {
                 val count = super.read(sink, allowed)
                 if (count > 0L) {
                     read += count
+                    throttle(count, bytesPerSecond)
                     if (!onCharge(count)) exhausted = true
                 }
                 return count
@@ -115,6 +153,10 @@ object ScrapeBandwidth {
         synchronized(budgetLock) {
             windowStartedAt = 0L
             windowUsed = 0L
+        }
+        synchronized(rateLock) {
+            nextAvailableNanos = 0L
+            lastRate = -1L
         }
     }
 }
@@ -127,10 +169,14 @@ internal class ScrapeBandwidthInterceptor : Interceptor {
         val response = chain.proceed(chain.request())
         val body = response.body
         if (!ScrapeBandwidth.isTextContentType(body.contentType()?.toString())) return response
-        val limited = ScrapeBandwidth.limited(body.source()) { bytes ->
-            ScrapeBandwidth.charge(bytes)
-            true
-        }.buffer()
+        val limited = ScrapeBandwidth.limited(
+            body.source(),
+            onCharge = { bytes ->
+                ScrapeBandwidth.charge(bytes)
+                true
+            },
+            bytesPerSecond = ScrapeBandwidth.rateBytesPerSecond(),
+        ).buffer()
         return response.newBuilder()
             .body(limited.asResponseBody(body.contentType(), body.contentLength()))
             .build()

@@ -1,5 +1,6 @@
 package Test
 
+import com.indstream.CloudflareDns
 import com.indstream.GitHubProxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,6 +15,21 @@ class NetworkTuningTest {
         assertEquals(
             "https://api.themoviedb.org/3/search/movie",
             GitHubProxy.rewrite("https://api.themoviedb.org/3/search/movie", enabled = true),
+        )
+    }
+
+    @Test
+    fun blankCustomEndpointsUseBuiltInFallbacks() {
+        assertEquals("https://1.1.1.1/dns-query", CloudflareDns.endpoint())
+        assertEquals("https://ghproxy.net/", GitHubProxy.proxyBase())
+    }
+
+    @Test
+    fun githubProxyAcceptsACustomProxyRoot() {
+        val raw = "https://raw.githubusercontent.com/dipender98/Indflix/main/repo.json"
+        assertEquals(
+            "https://proxy.example/" + raw,
+            GitHubProxy.rewrite(raw, enabled = true, proxyRoot = "https://proxy.example/"),
         )
     }
 

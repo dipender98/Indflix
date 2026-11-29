@@ -46,7 +46,11 @@ internal object HttpKit {
 
     private val client: OkHttpClient = app.baseClient.newBuilder()
         .cookieJar(cookieJar)
-        .addInterceptor(ScrapeBandwidthInterceptor())
+        .apply {
+            if (app.baseClient.interceptors.none { it.javaClass.simpleName == "ScrapeBandwidthInterceptor" }) {
+                addInterceptor(ScrapeBandwidthInterceptor())
+            }
+        }
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)

@@ -29,7 +29,7 @@ object NetworkTuning {
 }
 
 object GitHubProxy {
-    private const val PROXY_BASE = "https://ghproxy.net/"
+    private const val DEFAULT_PROXY = "https://ghproxy.net/"
     private val HOSTS = setOf(
         "raw.githubusercontent.com",
         "objects.githubusercontent.com",
@@ -37,12 +37,22 @@ object GitHubProxy {
         "gist.githubusercontent.com",
     )
 
-    fun rewrite(url: String, enabled: Boolean = Settings.githubProxyEnabled()): String {
-        if (!enabled || url.startsWith(PROXY_BASE)) return url
+    fun proxyBase(): String {
+        val custom = Settings.customGithubProxy().trim()
+        val base = custom.ifBlank { DEFAULT_PROXY }
+        return if (base.endsWith("/")) base else "$base/"
+    }
+
+    fun rewrite(
+        url: String,
+        enabled: Boolean = Settings.githubProxyEnabled(),
+        proxyRoot: String = proxyBase(),
+    ): String {
+        if (!enabled || url.startsWith(proxyRoot)) return url
         val parsed = runCatching { URI(url) }.getOrNull() ?: return url
         if (parsed.scheme !in setOf("http", "https")) return url
         val host = parsed.host?.lowercase() ?: return url
-        return if (host in HOSTS) PROXY_BASE + url else url
+        return if (host in HOSTS) proxyRoot + url else url
     }
 }
 
@@ -51,18 +61,28 @@ class GitHubProxyInterceptor : Interceptor {
         val request = chain.request()
         val rewritten = GitHubProxy.rewrite(request.url.toString())
         if (rewritten == request.url.toString()) return chain.proceed(request)
-        return chain.proceed(request.newBuilder().url(rewritten).build())
+        val proxied = chain.proceed(request.newBuilder().url(rewritten).build())
+        if (proxied.isSuccessful) return proxied
+        proxied.close()
+        return chain.proceed(request)
     }
 }
 
 /** DNS-over-HTTPS resolver backed by Cloudflare's 1.1.1.1 JSON endpoint. */
 object CloudflareDns : Dns {
-    private const val ENDPOINT = "https://1.1.1.1/dns-query"
+    private const val DEFAULT_ENDPOINT = "https://1.1.1.1/dns-query"
     private const val CACHE_MS = 5 * 60_000L
     private val ipv4 = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
     private val cache = ConcurrentHashMap<String, Entry>()
 
     private data class Entry(val addresses: List<InetAddress>, val expiresAt: Long)
+
+    internal fun endpoint(): String {
+        val custom = Settings.customDns().trim()
+        return custom.ifBlank { DEFAULT_ENDPOINT }
+    }
+
+    fun clearCache() = cache.clear()
 
     override fun lookup(hostname: String): List<InetAddress> {
         if (!Settings.cloudflareDnsEnabled() || hostname.contains(':') || ipv4.matches(hostname)) {
@@ -79,8 +99,10 @@ object CloudflareDns : Dns {
 
     private fun query(hostname: String, type: String): List<InetAddress> {
         val encoded = URLEncoder.encode(hostname, "UTF-8")
+        val endpoint = endpoint()
+        val separator = if (endpoint.contains('?')) '&' else '?'
         val connection = runCatching {
-            URL("$ENDPOINT?name=$encoded&type=$type").openConnection() as HttpURLConnection
+            URL("$endpoint${separator}name=$encoded&type=$type").openConnection() as HttpURLConnection
         }.getOrNull() ?: return emptyList()
         return try {
             connection.connectTimeout = 3_000
