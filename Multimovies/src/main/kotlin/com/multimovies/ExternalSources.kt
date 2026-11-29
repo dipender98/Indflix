@@ -594,31 +594,48 @@ object GdMirrorExtractor {
     }
 
     private suspend fun resolveSlug(vars: GdMirrorProtocol.Vars, file: GdMirrorProtocol.GdFile): List<GdMirrorStream> {
+        val playbackHeaders = mapOf(
+            "User-Agent" to UA,
+            "Accept" to "*/*",
+            "Referer" to vars.player + "/",
+            "Origin" to vars.player,
+        )
         val helperBody = HttpKit.postForm(
             "${vars.player}/embedhelper2.php",
             mapOf("sid" to file.slug, "UserFavSite" to "", "currentDomain" to vars.playerHost),
-            mapOf("User-Agent" to UA, "Accept" to "*/*", "Referer" to vars.player + "/"),
+            playbackHeaders,
             HELPER_BUDGET_MS,
         ) ?: return emptyList()
         val out = mutableListOf<GdMirrorStream>()
         for (m in GdMirrorProtocol.parseMirrors(helperBody).take(MAX_MIRRORS)) {
             val html = HttpKit.get(
                 m.url,
-                mapOf("User-Agent" to UA, "Accept" to "text/html,*/*", "Referer" to vars.player + "/"),
+                playbackHeaders + ("Accept" to "text/html,*/*"),
                 MIRROR_BUDGET_MS,
             ) ?: continue
-            GdMirrorProtocol.extractHls(html, m.base).forEach { url ->
+            for (url in GdMirrorProtocol.extractHls(html, m.base).take(4)) {
+                if (!playableHls(url, playbackHeaders)) continue
                 val hindi = GdMirrorProtocol.isHindiName(file.fileName)
                 out.add(
                     GdMirrorStream(
                         "GDMirror (${m.site}${if (hindi) " Hindi" else ""})",
-                        url, file.fileName, m.url,
+                        url, file.fileName, vars.player + "/",
                     )
                 )
             }
             if (out.size >= 3) break
         }
         return out
+    }
+
+    private suspend fun playableHls(url: String, headers: Map<String, String>): Boolean {
+        val master = HttpKit.get(url, headers, MIRROR_BUDGET_MS) ?: return true
+        val variant = GdMirrorProtocol.firstPlaylistUri(master) ?: return true
+        val variantUrl = GdMirrorProtocol.absolutize(url, variant)
+        if (GdMirrorProtocol.looksLikeAd(variantUrl)) return false
+        if (!GdMirrorProtocol.looksLikeManifest(variantUrl)) return true
+        val child = HttpKit.get(variantUrl, headers, MIRROR_BUDGET_MS) ?: return true
+        return !GdMirrorProtocol.looksLikeAd(child)
     }
 }
 
@@ -717,12 +734,29 @@ internal object GdMirrorProtocol {
         return found.distinct()
     }
 
-    private fun absolutize(base: String, ref: String): String {
+    internal fun absolutize(base: String, ref: String): String {
         if (ref.startsWith("http", ignoreCase = true)) return ref
         if (ref.startsWith("//")) return "https:$ref"
         val schemeHost = Regex("""^https?://[^/]+""").find(base)?.value ?: return ref
         return if (ref.startsWith("/")) "$schemeHost$ref" else "$schemeHost/$ref"
     }
+
+    private val AD_MARKER = Regex(
+        """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|hanerix\.com|morencius\.com|dailytechdiscovery\.cyou)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun looksLikeAd(value: String?): Boolean =
+        value?.let { AD_MARKER.containsMatchIn(it) } == true
+
+    internal fun looksLikeManifest(value: String): Boolean {
+        val clean = value.substringBefore('?').substringBefore('#').lowercase()
+        if (clean.contains(".m3u8") || clean.contains(".mpd") || clean.endsWith(".txt")) return true
+        return clean.contains("/m/") && !clean.substringAfterLast('/').contains('.')
+    }
+
+    internal fun firstPlaylistUri(manifest: String): String? =
+        manifest.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
 
     internal fun deanUnpack(block: String): String? = runCatching {
         val m = Regex("""\}\('([\s\S]*?)',(\d+),(\d+),'([\s\S]*)'\.split\('\|'\)\)\)""")

@@ -1293,19 +1293,21 @@ class MultimoviesProvider : MainAPI() {
 
         if (meta != null) {
             LinkCache.get(meta.imdbId, meta.season, meta.episode)?.let { cached ->
-                if (cached.isNotEmpty()) {
-                    cached.forEach { runCatching { callback(it) } }
+                val usable = cached.filterNot { MultiSourcePuller.knownImageHls(it.url) }
+                if (usable.isNotEmpty()) {
+                    usable.forEach { runCatching { callback(it) } }
                     return@withDomainRetry true
                 }
             }
         }
 
         FastStartCache.get(data)?.let { cached ->
-            if (cached.isNotEmpty()) {
-                cached.forEach { runCatching { callback(it) } }
+            val usable = cached.filterNot { MultiSourcePuller.knownImageHls(it.url) }
+            if (usable.isNotEmpty()) {
+                usable.forEach { runCatching { callback(it) } }
                 val farm = liveFarms[data]
                 if (farm != null && farm.isActive) {
-                    val pushed = HashSet<String>().apply { cached.forEach { add(it.url) } }
+                    val pushed = HashSet<String>().apply { usable.forEach { add(it.url) } }
                     val extra = tailLiveFarm(data, farm, pushed, callback)
                     android.util.Log.i("Multimovies", "loadLinks: replay ${cached.size} + live tail " +
                         "$extra links (first-tap farm still resolving)")
@@ -1436,8 +1438,8 @@ class MultimoviesProvider : MainAPI() {
             withTimeoutOrNull(FAST_START_MAX_MS) { firstLink.await() } != null
         if (!firstStream) {
             if (awaited != null && awaited.isNotEmpty()) EmbedPrefetchCache.invalidate(data)
-            val bg = FastStartCache.get(data)
-            if (bg != null && bg.isNotEmpty()) {
+            val bg = FastStartCache.get(data)?.filterNot { MultiSourcePuller.knownImageHls(it.url) }
+            if (!bg.isNullOrEmpty()) {
                 bg.forEach { runCatching { callback(it) } }
                 return@withDomainRetry true
             }
@@ -1500,6 +1502,7 @@ class MultimoviesProvider : MainAPI() {
 
         suspend fun emitOne(l: ExtractorLink, fast: Boolean = false) {
             if (!passesFloor(l)) return
+            if (MultiSourcePuller.knownImageHls(l.url)) return
             if (!emittedUrls.add(l.url ?: return)) return
             val dis = disambiguate(MultiSourcePuller.enrichLabel(
                 l,
@@ -1729,7 +1732,7 @@ object MultiSourcePuller {
         for (r in STREAM_URL_REGEXES) {
             r.findAll(normalized).firstOrNull()?.groupValues?.get(0)?.let { raw ->
                 val cleaned = raw.trim('"', '\'')
-                if (cleaned.isNotBlank()) return cleaned
+                if (cleaned.isNotBlank() && validMediaUrl(cleaned)) return cleaned
             }
         }
         return null
@@ -1751,7 +1754,7 @@ object MultiSourcePuller {
         val src = Jsoup.parse(text).selectFirst("video[src], video source[src], source[src]")
             ?.attr("src")?.trim() ?: return null
         if (src.isBlank()) return null
-        return resolveRelative(baseUrl, src).takeIf { it.startsWith("http") }
+        return resolveRelative(baseUrl, src).takeIf { it.startsWith("http") && validMediaUrl(it) }
     }
 
     internal fun extractFromJsConfig(text: String): String? {
@@ -1959,8 +1962,11 @@ object MultiSourcePuller {
         out.putAll(sharedHeaders)
         out.putAll(extra)
         if (!referer.isNullOrBlank()) out["Referer"] = referer
+        val ref = referer?.takeIf { it.isNotBlank() } ?: "${MultimoviesDomainResolver.currentDomain()}/"
+        if (!out.keys.any { it.equals("Origin", true) }) {
+            originOf(ref)?.let { out["Origin"] = it }
+        }
         if (isCineverseHost(url) || url.contains("serve_m3u8", ignoreCase = true)) {
-            val ref = referer?.takeIf { it.isNotBlank() } ?: "${MultimoviesDomainResolver.currentDomain()}/"
             out["Referer"] = ref
             val origin = ref.substringBefore("/seasons/")
                 .substringBefore("/movies/")
@@ -1976,6 +1982,29 @@ object MultiSourcePuller {
         if (path.startsWith("http", ignoreCase = true)) return path
         val schemeHost = Regex("""^https?://[^/]+""").find(baseUrl)?.value ?: return path
         return if (path.startsWith("/")) "$schemeHost$path" else "$schemeHost/$path"
+    }
+
+    internal fun originOf(value: String?): String? {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: return null
+        val host = uri.host?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return if (uri.port > 0) "$scheme://$host:${uri.port}" else "$scheme://$host"
+    }
+
+    internal fun validMediaUrl(value: String?): Boolean {
+        val uri = runCatching { java.net.URI(value?.trim()) }.getOrNull() ?: return false
+        if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
+        val host = uri.host?.trim()?.trim('.') ?: return false
+        return host.isNotEmpty() && host.contains('.')
+    }
+
+    internal fun knownImageHls(value: String?): Boolean {
+        val u = value?.lowercase().orEmpty()
+        return u.contains("proxy.vidbolt.xyz") ||
+            u.contains("hanerix.com") ||
+            u.contains("morencius.com") ||
+            u.contains("dailytechdiscovery.cyou") ||
+            (u.contains("hscow.com") && (u.contains("/myhls/") || u.contains("/hls_mps/")))
     }
 
     suspend fun unwrapEmbed(
@@ -2070,7 +2099,10 @@ object MultiSourcePuller {
             for (g in GdMirrorExtractor.extract(src.url)) {
                 val label = g.name.ifBlank { "GDMirror" }
                 val refererHeader = g.referer ?: src.referer ?: src.url
-                val headers = src.headers + ("Referer" to refererHeader)
+                val headers = src.headers + mapOf(
+                    "Referer" to refererHeader,
+                    "Origin" to (MultiSourcePuller.originOf(refererHeader) ?: ""),
+                ).filterValues { it.isNotBlank() }
                 out += newExtractorLink(
                     source = label,
                     name = label,

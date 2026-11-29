@@ -100,8 +100,13 @@ object LocalStreamBridge {
         return Integer.toHexString((url + suffix + obfuscationKey.orEmpty()).hashCode())
     }
 
-    private fun looksLikeManifest(url: String): Boolean =
-        url.contains(".m3u8", true) || url.contains(".mpd", true)
+    private fun looksLikeManifest(url: String): Boolean {
+        val clean = url.substringBefore('?').substringBefore('#').lowercase()
+        if (clean.contains(".m3u8") || clean.contains(".mpd") || clean.endsWith(".txt")) return true
+        // Some mirrors serve HLS variants from token paths without an extension.
+        return clean.contains("/m/") ||
+            (clean.contains("/hls/") && !clean.substringAfterLast('/').contains('.'))
+    }
 
     private fun trim() {
         if (entries.size <= MAX_ENTRIES) return

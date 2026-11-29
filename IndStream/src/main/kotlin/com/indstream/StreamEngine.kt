@@ -360,7 +360,7 @@ object StreamEngine {
         val emitted = java.util.Collections.synchronizedSet(HashSet<String>())
         if (streams.isEmpty()) return emitted
 
-        var liveSet = streams
+        var liveSet = streams.filterNot { knownImageHls(it) }
         if (!probeManifests) {
             val dead = withTimeoutOrNull(3000L) {
                 coroutineScope {
@@ -386,7 +386,7 @@ object StreamEngine {
             }
         }
 
-        val ranked = liveSet.filter { it.url.isNotBlank() }
+        val ranked = liveSet.filter { it.url.isNotBlank() && validMediaUrl(it.url) }
 
         data class ResolvedEmit(
             val raw: RawStream,
@@ -394,6 +394,7 @@ object StreamEngine {
             val tagLabel: String,
             val fetchMs: Long? = null,
             val masterText: String? = null,
+            val imageOnly: Boolean = false,
         )
         val preResolved = coroutineScope {
             ranked.map { raw ->
@@ -414,14 +415,15 @@ object StreamEngine {
                         }
                         raw.isM3u8 && probeManifests -> {
                             val t0 = System.currentTimeMillis()
-                            val masterText = fetchMasterText(raw)
+                            val masterText = fetchMasterText(raw, timeoutSec = 5)
                             val fetchMs = if (raw.inlineManifest != null) 0
                             else masterText?.let { System.currentTimeMillis() - t0 }
                             val h = (ManifestKit.bestHeightOf(masterText, raw.url).takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
                             // The manifest's own audio declaration is the most specific data; it
                             // overrides a coarser label stamped earlier in the chain.
                             val tag = audioTagOf(raw, masterText)
-                            ResolvedEmit(raw, h, tag, fetchMs, masterText)
+                            val imageOnly = hlsLooksLikeImageOrAd(raw, masterText)
+                            ResolvedEmit(raw, h, tag, fetchMs, masterText, imageOnly)
                         }
                         !raw.isM3u8 && probeManifests -> {
                             // Skip the network probe when quality is already known from the label.
@@ -477,7 +479,11 @@ object StreamEngine {
                 if (heights.isNotEmpty()) onHeight(heights)
             }
         }
-        val ordered = preResolved.sortedBy { speedRankMs(it.fetchMs, it.tagLabel) }
+        val playable = preResolved.filterNot { it.imageOnly }
+        if (playable.size < preResolved.size) {
+            Log.i("IndStream", "dropped ${preResolved.size - playable.size} image/ad HLS link(s)")
+        }
+        val ordered = playable.sortedBy { speedRankMs(it.fetchMs, it.tagLabel) }
 
         val floorDroppedByServer = HashMap<String, Int>()
         val emittedByServer = HashMap<String, Int>()
@@ -498,6 +504,12 @@ object StreamEngine {
             if (!linkHeaders.containsKey("Referer") && !rawReferer.isNullOrBlank()) {
                 linkHeaders["Referer"] = rawReferer
             }
+            if (!linkHeaders.keys.any { it.equals("Origin", true) }) {
+                val source = rawReferer ?: linkHeaders.entries.firstOrNull {
+                    it.key.equals("Referer", true)
+                }?.value
+                originOf(source)?.let { linkHeaders["Origin"] = it }
+            }
 
             val isAdaptive = raw.isM3u8
             val quality = r.fullHeight.takeIf { it > 0 }
@@ -508,12 +520,16 @@ object StreamEngine {
 
             val master = (r.masterText ?: raw.inlineManifest)?.takeIf { !raw.isDash && isAdaptive }
             val languages = master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
-            val variants = if (languages.size > 1) {
+            val splitAudio = raw.serverId.equals("multimovies", true) || raw.serverId.equals("gdmirror", true)
+            val variants = if (!splitAudio && languages.size > 1) {
                 languages.map { lang ->
                     lang to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url, lang) } ?: raw.url)
                 }
             } else {
-                listOf("" to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url) } ?: raw.url))
+                // GD/MultiMovies manifests already carry valid relative URIs and their
+                // segment hosts are sensitive to the player Referer. Keep the original
+                // manifest and let the local bridge add headers to every child request.
+                listOf("" to raw.url)
             }
             val playUrls = HashSet<String>()
             variants.forEach { (lang, playUrl) ->
@@ -5218,6 +5234,95 @@ object StreamEngine {
         val key: String,
     )
 
+    private fun originOf(value: String?): String? {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: return null
+        val host = uri.host?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val port = uri.port
+        return if (port > 0) "$scheme://$host:$port" else "$scheme://$host"
+    }
+
+    private fun validMediaUrl(value: String): Boolean {
+        val uri = runCatching { java.net.URI(value.trim()) }.getOrNull() ?: return false
+        if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
+        val host = uri.host?.trim()?.trim('.') ?: return false
+        return host.isNotEmpty() && host.contains('.')
+    }
+
+    private val IMAGE_SEGMENT = Regex("""\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
+    private val MEDIA_SEGMENT = Regex("""\.(?:ts|m4s|mp4|webm|mkv|aac|m4a|mp3)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
+
+    private fun isImageSegment(value: String): Boolean =
+        IMAGE_SEGMENT.containsMatchIn(value) || gdMirrorAdMarker.containsMatchIn(value)
+
+    private fun isMediaSegment(value: String): Boolean = MEDIA_SEGMENT.containsMatchIn(value)
+
+    private fun knownImageHls(raw: RawStream): Boolean {
+        val u = raw.url.lowercase()
+        return u.contains("proxy.vidbolt.xyz") ||
+            u.contains("hanerix.com") ||
+            u.contains("morencius.com") ||
+            u.contains("dailytechdiscovery.cyou") ||
+            (u.contains("hscow.com") && (u.contains("/myhls/") || u.contains("/hls_mps/")))
+    }
+
+    private suspend fun hlsLooksLikeImageOrAd(raw: RawStream, master: String?): Boolean {
+        if (!raw.serverId.equals("multimovies", true) && !raw.serverId.equals("gdmirror", true)) return false
+        if (knownImageHls(raw)) return true
+        val headers = LinkedHashMap(raw.extraHeaders)
+        if (!headers.keys.any { it.equals("Referer", true) } && !raw.referer.isNullOrBlank()) {
+            headers["Referer"] = raw.referer
+        }
+        if (!headers.keys.any { it.equals("Origin", true) }) {
+            originOf(raw.referer ?: headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
+                ?.let { headers["Origin"] = it }
+        }
+        val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return false
+        val playlist = ManifestKit.parseMaster(playlistText, raw.url) ?: return false
+        val variant = playlist.variants.maxByOrNull { it.height } ?: return false
+        val child = fetchText(variant.url, raw.referer, 5, headers) ?: return false
+        val first = child.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return false
+        if (isImageSegment(first)) return true
+        if (isMediaSegment(first)) return false
+        val type = withTimeoutOrNull(3_500L) {
+            catching {
+                app.get(first, timeout = 4, headers = headers + ("Range" to "bytes=0-15"))
+                    .headers["Content-Type"]
+            }.getOrNull()
+        }
+        return type?.startsWith("image/", ignoreCase = true) == true
+    }
+
+    private val gdMirrorAdMarker = Regex(
+        """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|hanerix\.com|morencius\.com|dailytechdiscovery\.cyou)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun gdMirrorLooksAd(value: String?): Boolean =
+        value?.trim()?.takeIf { it.isNotEmpty() }?.let { gdMirrorAdMarker.containsMatchIn(it) } == true
+
+    private fun gdMirrorLooksManifest(value: String): Boolean {
+        val clean = value.substringBefore('?').substringBefore('#').lowercase()
+        if (clean.contains(".m3u8") || clean.contains(".mpd") || clean.endsWith(".txt")) return true
+        return clean.contains("/m/") && !clean.substringAfterLast('/').contains('.')
+    }
+
+    private fun gdMirrorFirstPlaylistUri(manifest: String): String? =
+        manifest.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+
+    private suspend fun gdMirrorPlayable(url: String, headers: Map<String, String>): Boolean {
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+        val master = fetchText(url, referer, 6, headers) ?: return true
+        val variant = gdMirrorFirstPlaylistUri(master) ?: return true
+        val variantUrl = gdMirrorAbsolute(url, variant)
+        if (gdMirrorLooksAd(variantUrl)) return false
+        if (!gdMirrorLooksManifest(variantUrl)) return true
+        val child = fetchText(variantUrl, referer, 6, headers) ?: return true
+        return !gdMirrorLooksAd(child)
+    }
+
     private fun gdMirrorBase64(value: String): ByteArray? {
         runCatching { android.util.Base64.decode(value, android.util.Base64.DEFAULT) }
             .getOrNull()?.let { return it }
@@ -5441,9 +5546,14 @@ object StreamEngine {
         } ?: return emptyList()
         val out = mutableListOf<RawStream>()
         val hindi = file.fileName.contains("hindi", ignoreCase = true)
+        val playbackHeaders = headers + mapOf(
+            "Referer" to "${vars.player}/",
+            "Origin" to vars.player,
+        )
         for (mirror in gdMirrorParseMirrors(helper).take(3)) {
             val html = fetchText(mirror.url, "${vars.player}/", 7, headers) ?: continue
-            for (url in gdMirrorExtractHls(html, mirror.base).take(2)) {
+            for (url in gdMirrorExtractHls(html, mirror.base).take(4)) {
+                if (!gdMirrorPlayable(url, playbackHeaders)) continue
                 out += RawStream(
                     serverId = spec.id,
                     serverName = "${spec.name} (${mirror.site})",
@@ -5451,7 +5561,7 @@ object StreamEngine {
                     isM3u8 = true,
                     referer = "${vars.player}/",
                     audioLabel = if (hindi) "Hindi" else "",
-                    extraHeaders = headers + ("Referer" to "${vars.player}/"),
+                    extraHeaders = playbackHeaders,
                 )
             }
             if (out.size >= 6) break
