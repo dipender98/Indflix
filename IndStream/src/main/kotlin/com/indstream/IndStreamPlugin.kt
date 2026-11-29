@@ -35,7 +35,6 @@ class IndStream : Plugin() {
         registerMainAPI(IndStreamProvider())
         openSettings = { ctx -> Settings.openSettings(ctx) }
         NetworkTuning.install()
-        ScrapeBandwidth.install()
         LocalStreamBridge.prewarm()
         ManifestLanguageProxy.prewarm()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

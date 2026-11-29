@@ -1,6 +1,5 @@
 package Test
 
-import com.indstream.CloudflareDns
 import com.indstream.GitHubProxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,8 +18,7 @@ class NetworkTuningTest {
     }
 
     @Test
-    fun blankCustomEndpointsUseBuiltInFallbacks() {
-        assertEquals("https://1.1.1.1/dns-query", CloudflareDns.endpoint())
+    fun blankCustomProxyUsesBuiltInFallback() {
         assertEquals("https://ghproxy.net/", GitHubProxy.proxyBase())
     }
 

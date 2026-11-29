@@ -102,7 +102,6 @@ object HttpKit {
             attempt {
                 app.get(url, timeout = 3, headers = hdrs + mapOf("Range" to "bytes=$range"))
                     .body.bytes()
-                    .also { ScrapeBandwidth.charge(it.size.toLong()) }
             }
         }
     }

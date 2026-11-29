@@ -38,7 +38,6 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.indstream.foryou.AiService
@@ -1847,66 +1846,14 @@ object SettingsUi {
         )
 
         val networkBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
-            var bandwidth = Settings.bandwidthLimitMbps()
-            var cloudflare = Settings.cloudflareDnsEnabled()
             var githubProxy = Settings.githubProxyEnabled()
-
-            fun rateText(): String = if (bandwidth == 0) "Unlimited" else "$bandwidth MB/s"
-            fun networkState(): String =
-                "${rateText()} · DNS ${if (cloudflare) "on" else "off"} · GitHub ${if (githubProxy) "on" else "off"}"
-
-            val rateOpt = option(
-                "Scrape bandwidth",
-                "Caps HTML/JSON source reads. Video playback and media segments are not throttled.",
-            )
-            rateOpt.dot.visibility = View.GONE
-            val rateValue = label(rateText(), 14f, TEXT, medium = true)
-            val rateBar = SeekBar(context).apply {
-                max = 20
-                progress = if (bandwidth == 0) max else bandwidth.coerceIn(1, max - 1)
-                progressTintList = ColorStateList.valueOf(CONTROL)
-                thumbTintList = ColorStateList.valueOf(CONTROL)
-                progressBackgroundTintList = ColorStateList.valueOf(SURFACE_HIGH)
-                contentDescription = "Scrape bandwidth limit"
-            }
-            rateBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                    bandwidth = if (progress >= bar.max) 0 else progress.coerceAtLeast(1)
-                    rateValue.text = rateText()
-                    setState("network", networkState(), true)
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-
-                override fun onStopTrackingTouch(bar: SeekBar) {
-                    Settings.saveBandwidthLimit(context, bandwidth)
-                }
-            })
-
-            val cloudflareOpt = option(
-                "Custom DNS / DoH",
-                "Resolve hostnames through DNS-over-HTTPS. Blank endpoint falls back to Cloudflare 1.1.1.1.",
-            )
-            cloudflareOpt.dot.visibility = View.GONE
             val githubOpt = option(
                 "Custom GitHub proxy",
                 "Fetch public raw GitHub files through a proxy. Blank proxy falls back to ghproxy.net.",
             )
             githubOpt.dot.visibility = View.GONE
-
-            val dnsInput = field(Settings.customDns(), "https://dns.google/resolve")
             val proxyInput = field(Settings.customGithubProxy(), "https://ghproxy.net/")
-            val dnsSave = action("Save DNS", true)
             val proxySave = action("Save proxy", true)
-
-            fun saveDns() {
-                if (Settings.saveCustomDns(context, dnsInput.text.toString())) {
-                    dnsInput.error = null
-                    dnsInput.setText(Settings.customDns())
-                } else {
-                    dnsInput.error = "Use an http(s) DoH JSON URL"
-                }
-            }
 
             fun saveProxy() {
                 if (Settings.saveCustomGithubProxy(context, proxyInput.text.toString())) {
@@ -1917,29 +1864,13 @@ object SettingsUi {
                 }
             }
 
-            dnsInput.setOnFocusChangeListener { _, focused -> if (!focused) saveDns() }
             proxyInput.setOnFocusChangeListener { _, focused -> if (!focused) saveProxy() }
-            dnsSave.setOnClickListener { saveDns() }
             proxySave.setOnClickListener { saveProxy() }
 
             fun paintNetwork() {
-                paintOption(rateOpt, true)
-                paintOption(cloudflareOpt, cloudflare)
                 paintOption(githubOpt, githubProxy)
-                rateValue.text = rateText()
-                setState("network", networkState(), true)
+                setState("network", "GitHub ${if (githubProxy) "on" else "off"}", githubProxy)
             }
-
-            val cloudflareToggle = smallToggleState(cloudflare) { on ->
-                cloudflare = on
-                if (on) saveDns()
-                Settings.saveCloudflareDns(context, on)
-                paintNetwork()
-            }
-            cloudflareOpt.root.addView(
-                cloudflareToggle.root,
-                LinearLayout.LayoutParams(dp(52), dp(32)).apply { leftMargin = dp(6) },
-            )
 
             val githubToggle = smallToggleState(githubProxy) { on ->
                 githubProxy = on
@@ -1952,61 +1883,36 @@ object SettingsUi {
                 LinearLayout.LayoutParams(dp(52), dp(32)).apply { leftMargin = dp(6) },
             )
 
-            add(content, rateOpt.root, 12)
-            add(content, rateBar)
-            add(content, rateValue, 2)
-            add(content, cloudflareOpt.root, 12)
-            add(content, dnsInput, 6)
-            add(content, dnsSave, 8)
             add(content, githubOpt.root, 12)
             add(content, proxyInput, 6)
             add(content, proxySave, 8)
             paintNetwork()
 
-            var baseBandwidth = 2
-            var baseCloudflare = false
             var baseGithub = false
-            var baseDns = ""
             var baseProxy = ""
-            fun applyNetwork(cf: Boolean, gh: Boolean, mbps: Int, dns: String, proxy: String) {
-                bandwidth = mbps
-                cloudflare = cf
+            fun applyNetwork(gh: Boolean, proxy: String) {
                 githubProxy = gh
-                Settings.saveBandwidthLimit(context, mbps)
-                Settings.saveCloudflareDns(context, cf)
                 Settings.saveGithubProxy(context, gh)
-                Settings.saveCustomDns(context, dns)
                 Settings.saveCustomGithubProxy(context, proxy)
-                cloudflareToggle.setChecked(cf, false)
                 githubToggle.setChecked(gh, false)
-                rateBar.progress = if (mbps == 0) rateBar.max else mbps.coerceIn(1, rateBar.max - 1)
-                dnsInput.setText(dns)
                 proxyInput.setText(proxy)
                 paintNetwork()
             }
             scope.onBegin = {
-                baseBandwidth = Settings.bandwidthLimitMbps()
-                baseCloudflare = Settings.cloudflareDnsEnabled()
                 baseGithub = Settings.githubProxyEnabled()
-                baseDns = Settings.customDns()
                 baseProxy = Settings.customGithubProxy()
             }
-            scope.state = {
-                "${Settings.bandwidthLimitMbps()}#${Settings.cloudflareDnsEnabled()}#" +
-                    "${Settings.githubProxyEnabled()}#${Settings.customDns()}#${Settings.customGithubProxy()}"
-            }
-            scope.restore = { applyNetwork(baseCloudflare, baseGithub, baseBandwidth, baseDns, baseProxy) }
-            scope.reset = { applyNetwork(false, false, 2, "", "") }
+            scope.state = { "${Settings.githubProxyEnabled()}#${Settings.customGithubProxy()}" }
+            scope.restore = { applyNetwork(baseGithub, baseProxy) }
+            scope.reset = { applyNetwork(false, "") }
             scope.saveActions += {
-                saveDns()
                 saveProxy()
-                Settings.saveBandwidthLimit(context, bandwidth)
                 true
             }
         }
         sections += SectionSpec(
             "network", "Network",
-            "Bandwidth, DNS and GitHub fallback",
+            "GitHub fallback",
             "performance", TONE_PRIMARY, networkBody,
         )
 

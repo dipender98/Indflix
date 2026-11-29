@@ -35,10 +35,7 @@ object Settings {
     private const val M3U_ENABLED = "m3u_enabled"
     private const val M3U_SOURCES = "m3u_sources"
     private const val BETTER_POSTERS = "better_posters"
-    private const val CLOUDFLARE_DNS = "cloudflare_dns"
     private const val GITHUB_PROXY = "github_proxy"
-    private const val BANDWIDTH_LIMIT = "bandwidth_limit_mbps"
-    private const val CUSTOM_DNS = "custom_dns"
     private const val CUSTOM_GITHUB_PROXY = "custom_github_proxy"
 
     @Volatile
@@ -173,16 +170,7 @@ object Settings {
     private var betterPostersCached: Boolean? = null
 
     @Volatile
-    private var cloudflareDnsCached: Boolean? = null
-
-    @Volatile
     private var githubProxyCached: Boolean? = null
-
-    @Volatile
-    private var bandwidthLimitCached: Int? = null
-
-    @Volatile
-    private var customDnsCached: String? = null
 
     @Volatile
     private var customGithubProxyCached: String? = null
@@ -743,27 +731,6 @@ object Settings {
         appContext = context.applicationContext
     }
 
-    fun cloudflareDnsEnabled(): Boolean {
-        if (cloudflareDnsCached == null) {
-            cloudflareDnsCached = appContext?.let {
-                runCatching {
-                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getBoolean(CLOUDFLARE_DNS, false)
-                }.getOrDefault(false)
-            } ?: false
-        }
-        return cloudflareDnsCached == true
-    }
-
-    fun saveCloudflareDns(context: Context, on: Boolean) {
-        runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(CLOUDFLARE_DNS, on).apply()
-        }
-        cloudflareDnsCached = on
-        appContext = context.applicationContext
-    }
-
     fun githubProxyEnabled(): Boolean {
         if (githubProxyCached == null) {
             githubProxyCached = appContext?.let {
@@ -783,54 +750,6 @@ object Settings {
         }
         githubProxyCached = on
         appContext = context.applicationContext
-    }
-
-    fun bandwidthLimitMbps(): Int {
-        if (bandwidthLimitCached == null) {
-            bandwidthLimitCached = appContext?.let {
-                runCatching {
-                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getInt(BANDWIDTH_LIMIT, 2)
-                }.getOrDefault(2)
-            } ?: 2
-        }
-        val value = bandwidthLimitCached ?: 2
-        return if (value <= 0 || value >= 20) 0 else value
-    }
-
-    fun saveBandwidthLimit(context: Context, mbps: Int) {
-        val clean = if (mbps <= 0 || mbps >= 20) 0 else mbps
-        runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putInt(BANDWIDTH_LIMIT, clean).apply()
-        }
-        bandwidthLimitCached = clean
-        appContext = context.applicationContext
-    }
-
-    fun customDns(): String {
-        if (customDnsCached == null) {
-            customDnsCached = appContext?.let {
-                runCatching {
-                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getString(CUSTOM_DNS, "").orEmpty()
-                }.getOrDefault("")
-            } ?: ""
-        }
-        return customDnsCached.orEmpty()
-    }
-
-    fun saveCustomDns(context: Context, raw: String): Boolean {
-        val clean = raw.trim()
-        if (clean.isNotEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) return false
-        runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(CUSTOM_DNS, clean).apply()
-        }
-        customDnsCached = clean
-        appContext = context.applicationContext
-        CloudflareDns.clearCache()
-        return true
     }
 
     fun customGithubProxy(): String {
