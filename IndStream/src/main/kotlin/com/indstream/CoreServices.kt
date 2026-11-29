@@ -28,6 +28,9 @@ import org.json.JSONObject
 object HttpKit {
 
     const val DEFAULT_TIMEOUT = 12L
+    private const val PROBE_FRONT_BYTES = 128L * 1024L
+    private const val PROBE_TAIL_BYTES = 256L * 1024L
+    private const val PROBE_MIN_BUDGET = 64L * 1024L
 
     val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
     val commonHeaders = mapOf("User-Agent" to userAgent)
@@ -85,21 +88,23 @@ object HttpKit {
             if (!referer.isNullOrBlank()) put("Referer", referer)
             putAll(extraHeaders)
         }
-        val front = fetchRange(url, "0-262143", hdrs)
+        val front = fetchRange(url, "0-${PROBE_FRONT_BYTES - 1}", hdrs)
         val moov = front?.let { findMoov(it) } ?: run {
             val total = contentLength(url, hdrs) ?: return 0
-            if (total <= 262_144) return 0
-            val start = (total - 524_288).coerceAtLeast(0)
+            if (total <= PROBE_FRONT_BYTES) return 0
+            val start = (total - PROBE_TAIL_BYTES).coerceAtLeast(0)
             fetchRange(url, "$start-${total - 1}", hdrs)?.let { findMoov(it) } ?: return 0
         }
         return heightFromMoov(moov)
     }
 
     private suspend fun fetchRange(url: String, range: String, hdrs: Map<String, String>): ByteArray? {
+        if (!ScrapeBandwidth.hasBudget(PROBE_MIN_BUDGET)) return null
         return withTimeoutOrNull(3000L) {
             attempt {
-                app.get(url, timeout = 3, headers = hdrs + mapOf("Range" to "bytes=$range"))
+                val bytes = app.get(url, timeout = 3, headers = hdrs + mapOf("Range" to "bytes=$range"))
                     .body.bytes()
+                bytes.takeIf { ScrapeBandwidth.charge(it.size.toLong()) }
             }
         }
     }
@@ -178,6 +183,36 @@ object HttpKit {
     private fun read64(b: ByteArray, off: Int): Long =
         ((read32(b, off).toLong() and 0xFFFFFFFFL) shl 32) or
             (read32(b, off + 4).toLong() and 0xFFFFFFFFL)
+}
+
+object PlaybackHeaders {
+
+    fun forStream(referer: String?, extraHeaders: Map<String, String> = emptyMap()): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        headers["User-Agent"] = HttpKit.userAgent
+        extraHeaders.forEach { (key, value) ->
+            if (value.isNotBlank()) headers[key] = value
+        }
+        val effectiveReferer = header(headers, "Referer") ?: referer?.takeIf { it.isNotBlank() }
+        if (effectiveReferer != null && header(headers, "Referer") == null) {
+            headers["Referer"] = effectiveReferer
+        }
+        if (header(headers, "Origin") == null) {
+            originOf(effectiveReferer)?.let { headers["Origin"] = it }
+        }
+        return headers
+    }
+
+    fun header(headers: Map<String, String>, name: String): String? =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+    fun originOf(value: String?): String? {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: return null
+        val host = uri.host?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val port = uri.port
+        return if (port > 0) "$scheme://$host:$port" else "$scheme://$host"
+    }
 }
 
 object Base64Kit {

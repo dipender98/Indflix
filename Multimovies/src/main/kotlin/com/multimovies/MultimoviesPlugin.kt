@@ -35,6 +35,7 @@ class Multimovies : Plugin() {
         Settings.init(context)
         registerMainAPI(MultimoviesProvider())
         openSettings = { ctx -> Settings.openSettings(ctx) }
+        ScrapeBandwidth.installApp()
     }
 }
 

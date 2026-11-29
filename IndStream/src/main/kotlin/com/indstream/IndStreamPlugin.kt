@@ -34,6 +34,7 @@ class IndStream : Plugin() {
         Settings.init(context)
         registerMainAPI(IndStreamProvider())
         openSettings = { ctx -> Settings.openSettings(ctx) }
+        ScrapeBandwidth.install()
         LocalStreamBridge.prewarm()
         ManifestLanguageProxy.prewarm()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -384,8 +385,10 @@ class IndStreamProvider : MainAPI() {
                 else cineJob.await()?.let { cineMeta = it.first; cineIid = it.second }
             }
             cineJob.onAwait { c ->
-                if (!c?.first?.name.isNullOrBlank()) { cineMeta = c?.first; cineIid = c?.second }
-                else tmdbMeta = tmdbMetaJob.await()
+                c?.let { hit ->
+                    if (!hit.first?.name.isNullOrBlank()) { cineMeta = hit.first; cineIid = hit.second }
+                    else tmdbMeta = tmdbMetaJob.await()
+                }
             }
         }
         tmdbMetaJob.cancel()

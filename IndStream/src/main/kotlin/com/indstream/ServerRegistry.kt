@@ -277,6 +277,15 @@ object ServerFarm {
             animeOnly = true, speed = ServerSpeed.FAST,
         ),
         ServerSpec(
+            id = "tooniboy", name = "Tooniboy",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://tooniboy.xyz/movies/",
+            tvUrl = "https://tooniboy.xyz/series/",
+            referer = "https://tooniboy.xyz/",
+            hasSubtitles = false, timeoutSec = 45,
+            animeOnly = true, speed = ServerSpeed.FAST,
+        ),
+        ServerSpec(
             id = "multinime", name = "MultiNime",
             idType = ServerIdType.TMDB,
             movieUrl = "https://multinime.site/",

@@ -268,7 +268,7 @@ object ImdbService {
                 name = m.optString("name").takeIf { it.isNotBlank() },
                 poster = m.optString("poster").takeIf { it.isNotBlank() },
                 backdrop = m.optString("background").takeIf { it.isNotBlank() },
-                year = m.optString("releaseInfo")?.take(4)?.takeIf { it.isNotEmpty() && it[0].isDigit() },
+                year = m.optString("releaseInfo").take(4).takeIf { it.isNotEmpty() && it[0].isDigit() },
                 rating = m.optString("imdbRating").toDoubleOrNull()?.takeIf { it > 0 },
                 overview = m.optString("description").takeIf { it.isNotBlank() },
                 genres = m.optJSONArray("genres")?.let { arr ->

@@ -405,61 +405,64 @@ object StreamEngine {
             val imageOnly: Boolean = false,
         )
         val preResolved = coroutineScope {
+            val probeGate = Semaphore(4)
             ranked.map { raw ->
                 async {
-                    when {
-                        raw.isDash && probeManifests -> {
-                            val t0 = System.currentTimeMillis()
-                            val mpdText = fetchMasterText(raw, timeoutSec = 4)
-                            val measured = mpdText?.let { ManifestKit.bestHeightOf(it, raw.url) } ?: 0
-                            val fetchMs = System.currentTimeMillis() - t0
-                            val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
-                                ?: run {
-                                val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
-                                if (fromUrl > 0) fromUrl else -1
+                    probeGate.withPermit {
+                        when {
+                            raw.isDash && probeManifests -> {
+                                val t0 = System.currentTimeMillis()
+                                val mpdText = fetchMasterText(raw, timeoutSec = 4)
+                                val measured = mpdText?.let { ManifestKit.bestHeightOf(it, raw.url) } ?: 0
+                                val fetchMs = System.currentTimeMillis() - t0
+                                val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
+                                    ?: run {
+                                    val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
+                                    if (fromUrl > 0) fromUrl else -1
+                                }
+                                val tag = audioTagOf(raw, mpdText)
+                                ResolvedEmit(raw, h, tag, fetchMs)
                             }
-                            val tag = audioTagOf(raw, mpdText)
-                            ResolvedEmit(raw, h, tag, fetchMs)
-                        }
-                        raw.isM3u8 && probeManifests -> {
-                            val t0 = System.currentTimeMillis()
-                            val masterText = fetchMasterText(raw, timeoutSec = 5)
-                            val fetchMs = when {
-                                raw.probeMs > 0 -> raw.probeMs
-                                raw.inlineManifest != null -> 0L
-                                else -> masterText?.let { System.currentTimeMillis() - t0 }
+                            raw.isM3u8 && probeManifests -> {
+                                val t0 = System.currentTimeMillis()
+                                val masterText = fetchMasterText(raw, timeoutSec = 5)
+                                val fetchMs = when {
+                                    raw.probeMs > 0 -> raw.probeMs
+                                    raw.inlineManifest != null -> 0L
+                                    else -> masterText?.let { System.currentTimeMillis() - t0 }
+                                }
+                                val h = (ManifestKit.bestHeightOf(masterText, raw.url).takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
+                                // The manifest's own audio declaration is the most specific data; it
+                                // overrides a coarser label stamped earlier in the chain.
+                                val tag = audioTagOf(raw, masterText)
+                                val imageOnly = hlsLooksLikeImageOrAd(raw, masterText)
+                                ResolvedEmit(raw, h, tag, fetchMs, masterText, imageOnly)
                             }
-                            val h = (ManifestKit.bestHeightOf(masterText, raw.url).takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
-                            // The manifest's own audio declaration is the most specific data; it
-                            // overrides a coarser label stamped earlier in the chain.
-                            val tag = audioTagOf(raw, masterText)
-                            val imageOnly = hlsLooksLikeImageOrAd(raw, masterText)
-                            ResolvedEmit(raw, h, tag, fetchMs, masterText, imageOnly)
-                        }
-                        !raw.isM3u8 && probeManifests -> {
-                            // Skip the network probe when quality is already known from the label.
-                            val t0 = System.currentTimeMillis()
-                            val measured = if (raw.qualityHint > 0) 0
-                            else HttpKit.resolveHeight(raw.url, raw.referer, raw.extraHeaders)
-                            val fetchMs = if (raw.qualityHint > 0) 0L
-                            else (System.currentTimeMillis() - t0).takeIf { measured > 0 }
-                            val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
-                                ?: run {
-                                val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
-                                if (fromUrl > 0) fromUrl else -1
+                            !raw.isM3u8 && probeManifests -> {
+                                // Skip the network probe when quality is already known from the label.
+                                val t0 = System.currentTimeMillis()
+                                val measured = if (raw.qualityHint > 0) 0
+                                else HttpKit.resolveHeight(raw.url, raw.referer, raw.extraHeaders)
+                                val fetchMs = if (raw.qualityHint > 0) 0L
+                                else (System.currentTimeMillis() - t0).takeIf { measured > 0 }
+                                val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
+                                    ?: run {
+                                    val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
+                                    if (fromUrl > 0) fromUrl else -1
+                                }
+                                val tag = raw.audioLabel
+                                ResolvedEmit(raw, h, tag, fetchMs)
                             }
-                            val tag = raw.audioLabel
-                            ResolvedEmit(raw, h, tag, fetchMs)
-                        }
-                        else -> {
-                            var fullHeight = if (!raw.isM3u8 && raw.qualityHint <= 0) -1 else raw.qualityHint
-                            if (raw.isM3u8 && fullHeight < 0) fullHeight = 0
-                            if (raw.isM3u8 && fullHeight <= 0 && !raw.inlineManifest.isNullOrBlank()) {
-                                val h = ManifestKit.bestHeightOf(raw.inlineManifest, raw.url).takeIf { it > 0 } ?: 0
-                                if (h > 0) fullHeight = h
+                            else -> {
+                                var fullHeight = if (!raw.isM3u8 && raw.qualityHint <= 0) -1 else raw.qualityHint
+                                if (raw.isM3u8 && fullHeight < 0) fullHeight = 0
+                                if (raw.isM3u8 && fullHeight <= 0 && !raw.inlineManifest.isNullOrBlank()) {
+                                    val h = ManifestKit.bestHeightOf(raw.inlineManifest, raw.url).takeIf { it > 0 } ?: 0
+                                    if (h > 0) fullHeight = h
+                                }
+                                val tag = raw.audioLabel
+                                ResolvedEmit(raw, fullHeight, tag)
                             }
-                            val tag = raw.audioLabel
-                            ResolvedEmit(raw, fullHeight, tag)
                         }
                     }
                 }
@@ -509,18 +512,7 @@ object StreamEngine {
             emitted.add(raw.url)
             emittedByServer.merge(raw.serverId, 1, Int::plus)
 
-            val linkHeaders = LinkedHashMap<String, String>()
-            linkHeaders.putAll(raw.extraHeaders)
-            val rawReferer = raw.referer
-            if (!linkHeaders.containsKey("Referer") && !rawReferer.isNullOrBlank()) {
-                linkHeaders["Referer"] = rawReferer
-            }
-            if (!linkHeaders.keys.any { it.equals("Origin", true) }) {
-                val source = rawReferer ?: linkHeaders.entries.firstOrNull {
-                    it.key.equals("Referer", true)
-                }?.value
-                originOf(source)?.let { linkHeaders["Origin"] = it }
-            }
+            val linkHeaders = PlaybackHeaders.forStream(raw.referer, raw.extraHeaders)
 
             val isAdaptive = raw.isM3u8
             val quality = r.fullHeight.takeIf { it > 0 }
@@ -571,7 +563,7 @@ object StreamEngine {
                     source = sourceLabel, name = label,
                     url = bridged, type = linkType,
                 ) {
-                    referer = raw.referer ?: ""
+                    referer = PlaybackHeaders.header(linkHeaders, "Referer").orEmpty()
                     this.quality = quality
                     this.headers = linkHeaders
                 })
@@ -722,14 +714,8 @@ object StreamEngine {
         }
     }
 
-    private fun subtitleProbeHeaders(raw: RawStream): Map<String, String> {
-        val headers = LinkedHashMap(raw.extraHeaders)
-        val referer = raw.referer
-        if (!headers.containsKey("Referer") && !referer.isNullOrBlank()) {
-            headers["Referer"] = referer
-        }
-        return headers
-    }
+    private fun subtitleProbeHeaders(raw: RawStream): Map<String, String> =
+        PlaybackHeaders.forStream(raw.referer, raw.extraHeaders)
 
     internal fun subtitleFileOf(
         serverName: String,
@@ -907,6 +893,16 @@ object StreamEngine {
             val result = Toonix.resolve(spec, title, type, season, episode)
             if (result.isNotEmpty()) { okServer(spec, start, "toonix payload", result.size); return result }
             failServer(spec, "toonix returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "tooniboy") {
+            if (type != "movie" && (season <= 0 || episode <= 0)) {
+                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
+                return emptyList()
+            }
+            val result = Tooniboy.resolve(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "tooniboy vidmoly hls", result.size); return result }
+            failServer(spec, "tooniboy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "moviebox") {
@@ -3083,7 +3079,7 @@ object StreamEngine {
         }
         val title = meta?.name?.takeIf { it.isNotBlank() }
             ?: throw CleanMissException("no title for tmdb=$tmdbId")
-        val year = meta?.year?.take(4)
+        val year = meta.year?.take(4)
         fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
         var base = ""
         var searchHtml = ""
@@ -3199,7 +3195,7 @@ object StreamEngine {
         }
         val title = meta?.name?.takeIf { it.isNotBlank() }
             ?: throw CleanMissException("no title for tmdb=$tmdbId")
-        val pair = title to meta?.year?.take(4)
+        val pair = title to meta.year?.take(4)
         titleMetaCache[key] = pair to System.currentTimeMillis()
         return pair
     }
@@ -3332,7 +3328,7 @@ object StreamEngine {
         val headers = mapOf(
             "User-Agent" to HttpKit.userAgent,
             "Referer" to page,
-            "Origin" to (originOf(page) ?: spec.referer ?: page),
+            "Origin" to (PlaybackHeaders.originOf(page) ?: spec.referer ?: page),
         )
         return out.mapNotNull { url ->
             val clean = url.trim()
@@ -4352,7 +4348,7 @@ object StreamEngine {
         }
         val title = meta?.name?.takeIf { it.isNotBlank() }
             ?: throw CleanMissException("no title for tmdb=$tmdbId")
-        val year = meta?.year?.take(4)
+        val year = meta.year?.take(4)
         fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
         val out = mutableListOf<RawStream>()
         val seen = HashSet<String>()
@@ -5356,14 +5352,6 @@ object StreamEngine {
         val key: String,
     )
 
-    private fun originOf(value: String?): String? {
-        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
-        val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: return null
-        val host = uri.host?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        val port = uri.port
-        return if (port > 0) "$scheme://$host:$port" else "$scheme://$host"
-    }
-
     private fun validMediaUrl(value: String): Boolean {
         val uri = runCatching { java.net.URI(value.trim()) }.getOrNull() ?: return false
         if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
@@ -5394,7 +5382,7 @@ object StreamEngine {
             headers["Referer"] = raw.referer
         }
         if (!headers.keys.any { it.equals("Origin", true) }) {
-            originOf(raw.referer ?: headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
+            PlaybackHeaders.originOf(raw.referer ?: headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
                 ?.let { headers["Origin"] = it }
         }
         val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return true
