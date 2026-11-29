@@ -607,6 +607,8 @@ object Settings {
 
     const val PRIORITY_AUTO = "auto"
     const val PRIORITY_DEFAULT = "moviebox"
+    private const val PRIORITY_LAYOUT = "provider_priority_layout"
+    private const val PRIORITY_LAYOUT_VERSION = 2
 
     @Volatile
     private var providerPriorityOrderCached: List<String>? = null
@@ -625,11 +627,40 @@ object Settings {
         val seed = when {
             parsed.isNotEmpty() -> parsed
             legacy in valid -> listOf(legacy)
-            else -> listOf(PRIORITY_DEFAULT)
+            else -> defaultProviderPriorityOrder()
         }
         val clean = (seed + valid).distinct().filter { it in valid }
-        if (appContext != null) providerPriorityOrderCached = clean
-        return clean
+        val migrated = prefs?.let { moveMultiMoviesToMiddleOnce(it, clean) } ?: clean
+        if (appContext != null) providerPriorityOrderCached = migrated
+        return migrated
+    }
+
+    fun defaultProviderPriorityOrder(): List<String> {
+        val valid = ServerFarm.allServers.map { it.id }
+        return moveMultiMoviesToMiddle((listOf(PRIORITY_DEFAULT) + valid).distinct().filter { it in valid })
+    }
+
+    private fun moveMultiMoviesToMiddle(order: List<String>): List<String> {
+        if ("multimovies" !in order) return order
+        val without = order.filter { it != "multimovies" }
+        val middle = without.size / 2
+        return (without.take(middle) + "multimovies" + without.drop(middle)).distinct()
+    }
+
+    private fun moveMultiMoviesToMiddleOnce(
+        prefs: android.content.SharedPreferences,
+        order: List<String>,
+    ): List<String> {
+        if (prefs.getInt(PRIORITY_LAYOUT, 0) >= PRIORITY_LAYOUT_VERSION) return order
+        val migrated = moveMultiMoviesToMiddle(order)
+        runCatching {
+            prefs.edit()
+                .putString(PROVIDER_PRIORITY_ORDER, migrated.joinToString(","))
+                .putString(PROVIDER_PRIORITY, migrated.firstOrNull() ?: PRIORITY_DEFAULT)
+                .putInt(PRIORITY_LAYOUT, PRIORITY_LAYOUT_VERSION)
+                .apply()
+        }
+        return migrated
     }
 
     fun providerPriority(): String = providerPriorityOrder().firstOrNull() ?: PRIORITY_DEFAULT
@@ -642,6 +673,7 @@ object Settings {
                 .edit()
                 .putString(PROVIDER_PRIORITY_ORDER, clean.joinToString(","))
                 .putString(PROVIDER_PRIORITY, clean.firstOrNull() ?: PRIORITY_DEFAULT)
+                .putInt(PRIORITY_LAYOUT, PRIORITY_LAYOUT_VERSION)
                 .apply()
         }
         providerPriorityOrderCached = clean
@@ -664,16 +696,16 @@ object Settings {
             val raw = ctx?.let {
                 runCatching {
                     it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getInt(WORKER_COUNT, 4)
-                }.getOrDefault(4)
-            } ?: 4
-            workerCountCached = raw.takeIf { it in setOf(4, 8, 12, 16) } ?: 4
+                        .getInt(WORKER_COUNT, 8)
+                }.getOrDefault(8)
+            } ?: 8
+            workerCountCached = raw.takeIf { it in setOf(4, 8, 12, 16) } ?: 8
         }
-        return workerCountCached ?: 4
+        return workerCountCached ?: 8
     }
 
     fun saveWorkerCount(context: Context, count: Int) {
-        val clean = count.takeIf { it in setOf(4, 8, 12, 16) } ?: 4
+        val clean = count.takeIf { it in setOf(4, 8, 12, 16) } ?: 8
         runCatching {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putInt(WORKER_COUNT, clean).apply()

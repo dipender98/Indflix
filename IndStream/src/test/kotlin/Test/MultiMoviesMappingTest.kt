@@ -31,6 +31,10 @@ class MultiMoviesMappingTest {
         assertEquals("vidrift", StreamEngine.multimoviesEmbedProvider("https://embed.vidrift.net/embed/movie/27205"))
         assertEquals("vidbolt", StreamEngine.multimoviesEmbedProvider("https://vidbolt.xyz/movie/27205"))
         assertEquals("vidout", StreamEngine.multimoviesEmbedProvider("https://vidout.pages.dev/movie/tt1375666"))
+        assertEquals(
+            "gdmirror",
+            StreamEngine.multimoviesEmbedProvider("https://streams.iqsmartgames.com/embed/tv/220542/3/2?key=test#"),
+        )
         assertNull(StreamEngine.multimoviesEmbedProvider("https://www.moviesnexus.fun/movie/27205"))
     }
 

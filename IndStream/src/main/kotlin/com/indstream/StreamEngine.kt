@@ -13,6 +13,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -829,6 +830,17 @@ object StreamEngine {
             val result = resolveVidbolt(spec, tmdbId, type, season, episode)
             if (result.isNotEmpty()) { okServer(spec, start, "vidbolt api", result.size); return result }
             failServer(spec, "vidbolt returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+
+        if (spec.id == "gdmirror") {
+            if (type != "movie" && (season <= 0 || episode <= 0)) {
+                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
+                return emptyList()
+            }
+            val result = resolveGdMirror(spec, tmdbId, imdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "gd mirror", result.size); return result }
+            failServer(spec, "gd mirror returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -2471,6 +2483,8 @@ object StreamEngine {
         url.contains("vidrift.net", ignoreCase = true) -> "vidrift"
         url.contains("vidbolt.xyz", ignoreCase = true) -> "vidbolt"
         url.contains("vidout.pages.dev", ignoreCase = true) -> "vidout"
+        url.contains("iqsmartgames", ignoreCase = true) ||
+            url.contains("streams.iqsmartgames.com", ignoreCase = true) -> "gdmirror"
         else -> null
     }
 
@@ -3321,6 +3335,9 @@ object StreamEngine {
                             }
                             "vidout" -> runCatching {
                                 resolveVidout(spec.copy(recordHealth = false), tmdbId, type, season)
+                            }.getOrDefault(emptyList())
+                            "gdmirror" -> runCatching {
+                                resolveGdMirror(spec.copy(recordHealth = false), tmdbId, null, type, season, episode)
                             }.getOrDefault(emptyList())
                             else -> emptyList()
                         }
@@ -5172,6 +5189,274 @@ object StreamEngine {
         }
         Log.d("VidBolt", "parsed ${out.size} streams for $type/$tmdbId")
         return out.values.toList()
+    }
+
+    private object GdMirrorVars {
+        const val API = "https://streams.iqsmartgames.com"
+        const val PLAYER = "https://pro.iqsmartgames.com"
+        const val KEY = "e11a7debaaa4f5d25b671706ffe4d2acb56efbd4"
+        const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+    }
+
+    private data class GdMirrorEmbed(
+        val pageUrl: String,
+        val kind: String,
+        val id: String,
+        val season: String?,
+        val episode: String?,
+        val key: String?,
+    )
+
+    private data class GdMirrorSourceVars(
+        val api: String,
+        val player: String,
+        val playerHost: String,
+        val idType: String,
+        val id: String,
+        val season: String?,
+        val epname: String?,
+        val key: String,
+    )
+
+    private fun gdMirrorBase64(value: String): ByteArray? {
+        runCatching { android.util.Base64.decode(value, android.util.Base64.DEFAULT) }
+            .getOrNull()?.let { return it }
+        return runCatching { java.util.Base64.getMimeDecoder().decode(value) }.getOrNull()
+    }
+
+    private data class GdMirrorFile(val slug: String, val fileName: String)
+
+    private data class GdMirrorMirror(val site: String, val base: String, val url: String)
+
+    private fun gdMirrorParseEmbed(url: String): GdMirrorEmbed? {
+        val path = Regex("""/embed/(movie|tv)/([^/?#]+)(?:/(\d+)(?:/(\d+))?)?""").find(url) ?: return null
+        val key = Regex("""[?&]key=([^&#]+)""").find(url)?.groupValues?.get(1)
+        return GdMirrorEmbed(
+            pageUrl = url,
+            kind = path.groupValues[1],
+            id = path.groupValues[2],
+            season = path.groupValues[3].ifEmpty { null },
+            episode = path.groupValues[4].ifEmpty { null },
+            key = key?.ifEmpty { null },
+        )
+    }
+
+    private fun gdMirrorJsVar(page: String, name: String): String? =
+        Regex("""(?:let|var|const)\s+$name\s*=\s*["']([^"']*)["']""").find(page)?.groupValues?.get(1)
+
+    private fun gdMirrorParseVars(page: String, embed: GdMirrorEmbed): GdMirrorSourceVars {
+        val id = gdMirrorJsVar(page, "FinalID")?.ifEmpty { null } ?: embed.id
+        val idType = gdMirrorJsVar(page, "idType")?.ifEmpty { null }
+            ?: if (id.startsWith("tt")) "imdbid" else "tmdbid"
+        val key = gdMirrorJsVar(page, "myKey")?.ifEmpty { null }
+            ?: embed.key?.ifEmpty { null }
+            ?: GdMirrorVars.KEY
+        val api = gdMirrorJsVar(page, "api_url")?.trimEnd('/')?.ifEmpty { null } ?: GdMirrorVars.API
+        val player = gdMirrorJsVar(page, "player_base")?.trimEnd('/')?.ifEmpty { null } ?: GdMirrorVars.PLAYER
+        val season = gdMirrorJsVar(page, "season")?.ifEmpty { null } ?: embed.season
+        val epname = gdMirrorJsVar(page, "epname")?.ifEmpty { null } ?: embed.episode
+        val host = Regex("""^https?://[^/]+""").find(player)?.value?.substringAfter("://").orEmpty()
+        return GdMirrorSourceVars(api, player, host, idType, id, season, epname, key)
+    }
+
+    private fun gdMirrorApiUrl(v: GdMirrorSourceVars): String {
+        val enc: (String) -> String = { java.net.URLEncoder.encode(it, "UTF-8") }
+        return if (v.season != null || v.epname != null) {
+            "${v.api}/myseriesapi?${v.idType}=${enc(v.id)}&season=${enc(v.season.orEmpty())}" +
+                "&epname=${enc(v.epname.orEmpty())}&key=${enc(v.key)}"
+        } else {
+            "${v.api}/mymovieapi?${v.idType}=${enc(v.id)}&key=${enc(v.key)}"
+        }
+    }
+
+    private fun gdMirrorParseFiles(json: org.json.JSONObject): List<GdMirrorFile> {
+        val arr = json.optJSONArray("data") ?: return emptyList()
+        val out = mutableListOf<GdMirrorFile>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val slug = o.optString("fileslug").trim().takeIf { it.isNotEmpty() } ?: continue
+            out += GdMirrorFile(slug, o.optString("filename"))
+        }
+        return out
+    }
+
+    private fun gdMirrorParseMirrors(body: String): List<GdMirrorMirror> {
+        val root = runCatching { org.json.JSONObject(body) }.getOrNull() ?: return emptyList()
+        val sources = root.optJSONObject("sources") ?: return emptyList()
+        val decoded = gdMirrorBase64(root.optString("mresult")) ?: return emptyList()
+        val mresult = runCatching { org.json.JSONObject(String(decoded, Charsets.UTF_8)) }.getOrNull()
+            ?: return emptyList()
+        val out = mutableListOf<GdMirrorMirror>()
+        val keys = sources.keys()
+        while (keys.hasNext()) {
+            val siteKey = keys.next()
+            val o = sources.optJSONObject(siteKey) ?: continue
+            val code = mresult.optString(siteKey).takeIf { it.isNotBlank() } ?: continue
+            val base = o.optString("siteUrl").takeIf { it.startsWith("http") } ?: continue
+            val site = o.optString("friendlyName").ifBlank { siteKey }
+            out += GdMirrorMirror(site, base, base + code)
+        }
+        return out.sortedWith(
+            compareBy(
+                { if (it.site.lowercase() == "streamhg") 0 else if (it.site.lowercase() == "earnvids") 1 else 2 },
+                { it.site },
+            ),
+        )
+    }
+
+    private fun gdMirrorExtractHls(html: String, mirrorBase: String): List<String> {
+        val start = html.indexOf("eval(function(p,a,c,k,e,d)")
+        val end = if (start >= 0) html.indexOf(".split('|')))", start) else -1
+        val unpacked = if (start >= 0 && end > start) {
+            gdMirrorUnpack(html.substring(start, end + ".split('|')))".length))
+        } else html
+        val text = unpacked ?: html
+        return listOf("hls4", "hls3", "hls2").mapNotNull { tag ->
+            Regex(""""$tag"\s*:\s*"([^"]+)"""").find(text)?.groupValues?.get(1)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { gdMirrorAbsolute(mirrorBase, it.replace("\\/", "/")) }
+        }.distinct()
+    }
+
+    private fun gdMirrorAbsolute(base: String, ref: String): String {
+        if (ref.startsWith("http", ignoreCase = true)) return ref
+        if (ref.startsWith("//")) return "https:$ref"
+        val schemeHost = Regex("""^https?://[^/]+""").find(base)?.value ?: return ref
+        return if (ref.startsWith("/")) "$schemeHost$ref" else "$schemeHost/$ref"
+    }
+
+    private fun gdMirrorUnpack(block: String): String? = runCatching {
+        val m = Regex("""\}\('([\s\S]*?)',(\d+),(\d+),'([\s\S]*)'\.split\('\|'\)\)\)""")
+            .find(block) ?: return null
+        val p = gdMirrorUnescape(m.groupValues[1])
+        val a = m.groupValues[2].toInt()
+        val c = m.groupValues[3].toInt()
+        val k = m.groupValues[4].split('|')
+        fun keyOf(n: Int): String {
+            var x = n
+            var s = ""
+            do {
+                val d = x % a
+                s = (if (d > 35) (d + 29).toChar().toString() else d.toString(a)) + s
+                x /= a
+            } while (x > 0)
+            return s
+        }
+        var s = p
+        for (i in c - 1 downTo 0) {
+            val rep = k.getOrNull(i).orEmpty()
+            if (rep.isEmpty()) continue
+            s = Regex("\\b${Regex.escape(keyOf(i))}\\b").replace(s, java.util.regex.Matcher.quoteReplacement(rep))
+        }
+        s
+    }.getOrNull()
+
+    private fun gdMirrorUnescape(s: String): String {
+        val out = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            if (ch != '\\' || i + 1 >= s.length) {
+                out.append(ch)
+                i++
+                continue
+            }
+            when (val e = s[i + 1]) {
+                '\\' -> out.append('\\')
+                '\'' -> out.append('\'')
+                '"' -> out.append('"')
+                '/' -> out.append('/')
+                'n' -> out.append('\n')
+                'r' -> out.append('\r')
+                't' -> out.append('\t')
+                'x' -> {
+                    out.append(s.substring(i + 2, minOf(i + 4, s.length)).toIntOrNull(16)?.toChar() ?: e)
+                    i += 2
+                }
+                'u' -> {
+                    out.append(s.substring(i + 2, minOf(i + 6, s.length)).toIntOrNull(16)?.toChar() ?: e)
+                    i += 4
+                }
+                else -> out.append(e)
+            }
+            i += 2
+        }
+        return out.toString()
+    }
+
+    private suspend fun resolveGdMirror(
+        spec: ServerSpec,
+        tmdbId: Int,
+        imdbId: String?,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> = coroutineScope {
+        if (type != "movie" && (season <= 0 || episode <= 0)) return@coroutineScope emptyList()
+        val id = if (type == "movie" && !imdbId.isNullOrBlank()) imdbId else tmdbId.toString()
+        val pageUrl = if (type == "movie") {
+            "${GdMirrorVars.API}/embed/movie/$id?key=${GdMirrorVars.KEY}#"
+        } else {
+            "${GdMirrorVars.API}/embed/tv/$tmdbId/$season/$episode?key=${GdMirrorVars.KEY}#"
+        }
+        val headers = mapOf("User-Agent" to GdMirrorVars.UA, "Accept" to "text/html,*/*")
+        val html = fetchText(pageUrl, spec.referer, 12, headers) ?: return@coroutineScope emptyList()
+        val embed = gdMirrorParseEmbed(pageUrl) ?: return@coroutineScope emptyList()
+        val vars = gdMirrorParseVars(html, embed)
+        val json = fetchText(
+            gdMirrorApiUrl(vars),
+            embed.pageUrl,
+            12,
+            mapOf("User-Agent" to GdMirrorVars.UA, "Accept" to "application/json, text/plain, */*"),
+        ) ?: return@coroutineScope emptyList()
+        val files = gdMirrorParseFiles(runCatching { org.json.JSONObject(json) }.getOrNull() ?: return@coroutineScope emptyList())
+            .sortedByDescending { it.fileName.contains("hindi", ignoreCase = true) }
+            .take(2)
+        if (files.isEmpty()) return@coroutineScope emptyList()
+
+        val sem = Semaphore(2)
+        files.map { file ->
+            async { sem.withPermit { gdMirrorResolveFile(spec, vars, file, headers) } }
+        }.awaitAll().flatten()
+    }
+
+    private suspend fun gdMirrorResolveFile(
+        spec: ServerSpec,
+        vars: GdMirrorSourceVars,
+        file: GdMirrorFile,
+        headers: Map<String, String>,
+    ): List<RawStream> {
+        val enc: (String) -> String = { java.net.URLEncoder.encode(it, "UTF-8") }
+        val form = "sid=${enc(file.slug)}&UserFavSite=&currentDomain=${enc(vars.playerHost)}"
+            .toRequestBody("application/x-www-form-urlencoded".toMediaType())
+        val helper = withTimeoutOrNull(7_000L) {
+            catching {
+                app.post(
+                    "${vars.player}/embedhelper2.php",
+                    timeout = 7,
+                    headers = headers + ("Referer" to "${vars.player}/"),
+                    requestBody = form,
+                ).text
+            }.getOrNull()
+        } ?: return emptyList()
+        val out = mutableListOf<RawStream>()
+        val hindi = file.fileName.contains("hindi", ignoreCase = true)
+        for (mirror in gdMirrorParseMirrors(helper).take(3)) {
+            val html = fetchText(mirror.url, "${vars.player}/", 7, headers) ?: continue
+            for (url in gdMirrorExtractHls(html, mirror.base).take(2)) {
+                out += RawStream(
+                    serverId = spec.id,
+                    serverName = "${spec.name} (${mirror.site})",
+                    url = url,
+                    isM3u8 = true,
+                    referer = "${vars.player}/",
+                    audioLabel = if (hindi) "Hindi" else "",
+                    extraHeaders = headers + ("Referer" to "${vars.player}/"),
+                )
+            }
+            if (out.size >= 6) break
+        }
+        return out
     }
 
     private suspend fun resolveVidly(

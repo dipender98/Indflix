@@ -2075,7 +2075,7 @@ object MultiSourcePuller {
                     source = label,
                     name = label,
                     url = g.url,
-                    type = ExtractorLinkType.M3U8,
+                    type = linkTypeFor(g.url),
                 ) {
                     referer = refererHeader
                     quality = getQualityFromName(g.fileName.ifEmpty { g.url })
@@ -2147,7 +2147,7 @@ object MultiSourcePuller {
                     source = s.name,
                     name = s.name,
                     url = s.url,
-                    type = ExtractorLinkType.M3U8,
+                    type = linkTypeFor(s.url),
                 ) {
                     referer = refererHeader
                     quality = getQualityFromName(s.url)
@@ -2178,7 +2178,7 @@ object MultiSourcePuller {
                     source = src.name,
                     name = src.name,
                     url = u,
-                    type = linkTypeFor(u, m3u8Hint = true),
+                    type = linkTypeFor(u),
                 ) {
                     referer = refererHeader
                     quality = getQualityFromName(u)
@@ -2203,7 +2203,7 @@ object MultiSourcePuller {
                     source = src.name,
                     name = src.name,
                     url = u,
-                    type = linkTypeFor(u, m3u8Hint = true),
+                    type = linkTypeFor(u),
                 ) {
                     referer = refererHeader
                     quality = getQualityFromName(u)
@@ -2272,8 +2272,11 @@ object MultiSourcePuller {
     }
 
     private fun linkTypeFor(url: String, m3u8Hint: Boolean = false): ExtractorLinkType = when {
-        m3u8Hint || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+        url.contains(".mp4", ignoreCase = true) ||
+            url.contains(".webm", ignoreCase = true) ||
+            url.contains(".mkv", ignoreCase = true) -> ExtractorLinkType.VIDEO
         url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+        m3u8Hint || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
         else -> ExtractorLinkType.VIDEO
     }
 

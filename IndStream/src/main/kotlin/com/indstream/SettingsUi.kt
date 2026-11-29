@@ -1805,21 +1805,9 @@ object SettingsUi {
             }
             add(content, row, 12)
 
-            fun defaultOrder(): List<String> =
-                (listOf(Settings.PRIORITY_DEFAULT) + ServerFarm.allServers.map { it.id }).distinct()
-
-            fun providerName(id: String): String =
-                ServerFarm.allServers.firstOrNull { it.id == id }?.name ?: id
-
-            fun prioritySummary(): String {
-                val order = Settings.providerPriorityOrder()
-                val first = providerName(order.firstOrNull() ?: Settings.PRIORITY_DEFAULT)
-                return if (order.size <= 1) first else "$first first"
-            }
-
             fun paint() {
                 chips.forEach { (count, target) -> markChip(target, count == selected) }
-                setState("performance", "$selected workers · ${prioritySummary()}", true)
+                setState("performance", "$selected workers", true)
             }
             paint()
             chips.forEach { (count, target) ->
@@ -1839,198 +1827,165 @@ object SettingsUi {
                 10,
             )
 
-            val priorityChip = chip(prioritySummary())
-            markChip(priorityChip, true)
-            priorityChip.maxLines = 1
-            priorityChip.ellipsize = TextUtils.TruncateAt.END
-            priorityChip.maxWidth = dp(160)
-            priorityChip.setOnClickListener {
-                val order = Settings.providerPriorityOrder().toMutableList()
-                val panel = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(24), dp(28), dp(24), dp(24))
-                    background = rounded(SURFACE, 24)
-                }
-                val head = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val titles = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                titles.addView(label("Provider priority", 21f, TEXT, medium = true))
-                titles.addView(
-                    label("Top starts first. Move a host down for lower priority.", 14f, TEXT_DIM)
-                        .apply { setPadding(0, dp(4), 0, 0) },
-                )
-                head.addView(titles)
-                val reset = iconButton("reset", "Reset provider order")
-                head.addView(reset)
-                val close = iconButton("close", "Close")
-                head.addView(close)
-                panel.addView(head)
-
-                val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                lateinit var picker: Dialog
-
-                fun step(kind: String, description: String, enabled: Boolean, onClick: () -> Unit): FrameLayout {
-                    val root = FrameLayout(context).apply {
-                        background = ripple(
-                            StateListDrawable().apply {
-                                addState(intArrayOf(android.R.attr.state_focused), rounded(SURFACE_HIGH, 12, 2, CONTROL))
-                                addState(intArrayOf(), rounded(SURFACE_HIGH, 12))
-                            },
-                        )
-                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(4) }
-                        isClickable = enabled
-                        isFocusable = enabled
-                        alpha = if (enabled) 1f else 0.4f
-                        contentDescription = description
-                        setOnClickListener { if (enabled) onClick() }
-                    }
-                    root.addView(
-                        ImageView(context).apply {
-                            scaleType = ImageView.ScaleType.CENTER
-                            setImageDrawable(icon(kind, if (enabled) TEXT else TEXT_FAINT, 13))
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                        },
-                    )
-                    return root
-                }
-
-                fun render() {
-                    list.removeAllViews()
-                    order.forEachIndexed { index, id ->
-                        val item = LinearLayout(context).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            setPadding(dp(12), dp(9), dp(8), dp(9))
-                            background = ripple(rounded(SURFACE_LOW, 14))
-                            layoutParams = LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ).apply { bottomMargin = dp(5) }
-                        }
-                        item.addView(
-                            label("${index + 1}", 13f, TEXT_DIM, medium = true).apply {
-                                gravity = Gravity.CENTER
-                                background = rounded(SURFACE_HIGH, 10)
-                                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-                                contentDescription = "Position ${index + 1}"
-                            },
-                        )
-                        item.addView(
-                            label(providerName(id), 15f, TEXT, medium = true).apply {
-                                setPadding(dp(10), 0, dp(6), 0)
-                                maxLines = 1
-                                ellipsize = TextUtils.TruncateAt.END
-                            },
-                            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                        )
-                        item.addView(
-                            step("up", "Move ${providerName(id)} up", index > 0) {
-                                val moved = order.removeAt(index)
-                                order.add(index - 1, moved)
-                                Settings.saveProviderPriorityOrder(context, order)
-                                paint()
-                                render()
-                            },
-                        )
-                        item.addView(
-                            step("down", "Move ${providerName(id)} down", index < order.lastIndex) {
-                                val moved = order.removeAt(index)
-                                order.add(index + 1, moved)
-                                Settings.saveProviderPriorityOrder(context, order)
-                                paint()
-                                render()
-                            },
-                        )
-                        list.addView(item)
-                    }
-                }
-
-                render()
-                val scroll = ScrollView(context).apply {
-                    overScrollMode = View.OVER_SCROLL_NEVER
-                    isVerticalScrollBarEnabled = false
-                    addView(list)
-                }
-                panel.addView(
-                    scroll,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(430),
-                    ).apply { topMargin = dp(16) },
-                )
-
-                picker = Dialog(context, android.R.style.Theme_Material_Dialog)
-                picker.setContentView(
-                    panel,
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ),
-                )
-                picker.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                picker.window?.setDimAmount(0.6f)
-                picker.window?.setWindowAnimations(0)
-                picker.window?.setLayout(
-                    (context.resources.displayMetrics.widthPixels * 0.86f).roundToInt(),
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-                reset.setOnClickListener {
-                    order.clear()
-                    order.addAll(defaultOrder())
-                    Settings.saveProviderPriorityOrder(context, order)
-                    paint()
-                    render()
-                }
-                close.setOnClickListener { picker.dismiss() }
-                picker.show()
-                panel.alpha = 0f
-                panel.animate().alpha(1f).setDuration(200).withLayer().start()
-            }
-            val priorityRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(
-                    label("Provider priority", 14f, TEXT_DIM),
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                )
-                addView(priorityChip)
-            }
-            add(content, priorityRow, 10)
-
-            fun paintPriority() {
-                priorityChip.text = prioritySummary()
-                setState("performance", "$selected workers · ${prioritySummary()}", true)
-            }
-            paintPriority()
-
-            scope.state = { "${Settings.workerCount()}|${Settings.providerPriorityOrder().joinToString(",")}" }
+            scope.state = { Settings.workerCount().toString() }
             scope.restore = {
-                val parts = scope.baseline?.split('|').orEmpty()
-                selected = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it in choices } ?: 4
-                val savedOrder = parts.getOrNull(1)?.split(',')?.filter {
-                    ServerFarm.allServers.any { spec -> spec.id == it }
-                }.orEmpty()
+                selected = scope.baseline?.toIntOrNull()?.takeIf { it in choices } ?: 8
                 Settings.saveWorkerCount(context, selected)
-                Settings.saveProviderPriorityOrder(context, savedOrder.ifEmpty { defaultOrder() })
-                chips.forEach { (count, target) -> markChip(target, count == selected) }
-                paintPriority()
+                paint()
             }
             scope.reset = {
-                selected = 4
-                Settings.saveWorkerCount(context, 4)
-                Settings.saveProviderPriorityOrder(context, defaultOrder())
-                chips.forEach { (count, target) -> markChip(target, count == selected) }
-                paintPriority()
+                selected = 8
+                Settings.saveWorkerCount(context, 8)
+                paint()
             }
         }
         sections += SectionSpec(
             "performance", "Performance",
-            "Worker count and first provider",
+            "Streaming worker count",
             "provider", TONE_PRIMARY, performanceBody,
+        )
+
+        val priorityBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
+            fun providerName(id: String): String =
+                ServerFarm.allServers.firstOrNull { it.id == id }?.name ?: id
+
+            fun validOrder(ids: List<String>): List<String> =
+                (ids.filter { id -> ServerFarm.allServers.any { it.id == id } } +
+                    ServerFarm.allServers.map { it.id }).distinct()
+
+            val order = Settings.providerPriorityOrder().toMutableList()
+            val head = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val titles = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            titles.addView(label("Position 1 is highest priority", 16f, TEXT, medium = true))
+            titles.addView(
+                label("The top host is tried first; lower rows remain fallbacks.", 13f, TEXT_DIM)
+                    .apply { setPadding(0, dp(4), 0, 0) },
+            )
+            head.addView(titles)
+            val reset = iconButton("reset", "Reset provider order")
+            head.addView(reset)
+            add(content, head, 12)
+
+            val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+            fun step(kind: String, description: String, enabled: Boolean, onClick: () -> Unit): FrameLayout {
+                val root = FrameLayout(context).apply {
+                    background = ripple(
+                        StateListDrawable().apply {
+                            addState(intArrayOf(android.R.attr.state_focused), rounded(SURFACE_HIGH, 12, 2, CONTROL))
+                            addState(intArrayOf(), rounded(SURFACE_HIGH, 12))
+                        },
+                    )
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(4) }
+                    isClickable = enabled
+                    isFocusable = enabled
+                    alpha = if (enabled) 1f else 0.4f
+                    contentDescription = description
+                    setOnClickListener { if (enabled) onClick() }
+                }
+                root.addView(
+                    ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.CENTER
+                        setImageDrawable(icon(kind, if (enabled) TEXT else TEXT_FAINT, 14))
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    },
+                )
+                return root
+            }
+
+            fun paint() {
+                setState("priority", "${providerName(order.firstOrNull() ?: Settings.PRIORITY_DEFAULT)} first", true)
+            }
+
+            fun render() {
+                list.removeAllViews()
+                order.forEachIndexed { index, id ->
+                    val item = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(12), dp(10), dp(8), dp(10))
+                        background = ripple(rounded(SURFACE_LOW, 14))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ).apply { bottomMargin = dp(6) }
+                    }
+                    item.addView(
+                        label("${index + 1}", 13f, TEXT_DIM, medium = true).apply {
+                            gravity = Gravity.CENTER
+                            background = rounded(SURFACE_HIGH, 10)
+                            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                            contentDescription = "Position ${index + 1}"
+                        },
+                    )
+                    item.addView(
+                        label(providerName(id), 15f, TEXT, medium = true).apply {
+                            setPadding(dp(10), 0, dp(6), 0)
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                        },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                    item.addView(
+                        step("up", "Move ${providerName(id)} up", index > 0) {
+                            val moved = order.removeAt(index)
+                            order.add(index - 1, moved)
+                            Settings.saveProviderPriorityOrder(context, order)
+                            paint()
+                            render()
+                        },
+                    )
+                    item.addView(
+                        step("down", "Move ${providerName(id)} down", index < order.lastIndex) {
+                            val moved = order.removeAt(index)
+                            order.add(index + 1, moved)
+                            Settings.saveProviderPriorityOrder(context, order)
+                            paint()
+                            render()
+                        },
+                    )
+                    list.addView(item)
+                }
+            }
+
+            add(content, list, 4)
+            render()
+            paint()
+
+            scope.state = { order.joinToString(",") }
+            scope.restore = {
+                val restored = validOrder(
+                    scope.baseline?.split(',')?.filter { it.isNotBlank() }.orEmpty().ifEmpty {
+                        Settings.defaultProviderPriorityOrder()
+                    },
+                )
+                Settings.saveProviderPriorityOrder(context, restored)
+                order.clear()
+                order.addAll(restored)
+                render()
+                paint()
+            }
+            scope.reset = {
+                val restored = Settings.defaultProviderPriorityOrder()
+                Settings.saveProviderPriorityOrder(context, restored)
+                order.clear()
+                order.addAll(restored)
+                render()
+                paint()
+            }
+            reset.setOnClickListener { scope.reset?.invoke() }
+        }
+        sections += SectionSpec(
+            "priority", "Provider Priority",
+            "Top host is tried first",
+            "provider", TONE_PRIMARY, priorityBody,
         )
 
         val serversBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->

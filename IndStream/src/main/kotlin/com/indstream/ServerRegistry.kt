@@ -61,6 +61,16 @@ object ServerFarm {
             speed = ServerSpeed.FAST,
         ),
         ServerSpec(
+            id = "gdmirror", name = "GD Mirror",
+            idType = ServerIdType.TMDB,
+            supportsImdbMovie = true, supportsImdbTv = true,
+            movieUrl = "https://streams.iqsmartgames.com/embed/movie/{id}?key=e11a7debaaa4f5d25b671706ffe4d2acb56efbd4#",
+            tvUrl = "https://streams.iqsmartgames.com/embed/tv/{id}/{season}/{episode}?key=e11a7debaaa4f5d25b671706ffe4d2acb56efbd4#",
+            referer = "https://streams.iqsmartgames.com/",
+            hasSubtitles = false, timeoutSec = 30,
+            speed = ServerSpeed.FAST,
+        ),
+        ServerSpec(
             id = "vidly", name = "Vidly",
             idType = ServerIdType.TMDB,
             movieUrl = "https://vidly.pro/embed/movie/{id}",

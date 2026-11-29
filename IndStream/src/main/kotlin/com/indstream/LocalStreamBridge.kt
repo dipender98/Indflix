@@ -52,6 +52,10 @@ object LocalStreamBridge {
         if (text.contains("127.0.0.1", true) || text.contains("localhost", true)) return false
         if (!obfuscationKey.isNullOrBlank()) return true
         if (manifest && headers.any { (k, v) -> k.equals("Referer", true) && v.isNotBlank() }) return true
+        val signed = Regex("""[?&](sign|signature|token|expires|key|hdnts|auth)=[^&]+""").containsMatchIn(text)
+        if (!manifest && signed && headers.any { (k, v) -> !k.equals("User-Agent", true) && v.isNotBlank() }) {
+            return true
+        }
         return text.contains("workers.dev", true) ||
             text.contains("hlsfasthub", true) ||
             text.contains("busycdn.instadl", true) ||
@@ -194,12 +198,20 @@ object LocalStreamBridge {
             val status = when {
                 response.code == 206 -> "206 Partial Content"
                 response.isSuccessful -> "200 OK"
-                else -> "502 Bad Gateway"
+                else -> "${response.code} ${response.message.ifBlank { "Upstream Error" }}"
             }
             val length = response.body.contentLength()
+            val contentType = response.header("Content-Type") ?: when {
+                source.url.contains(".m3u8", true) -> "application/vnd.apple.mpegurl"
+                source.url.contains(".mpd", true) -> "application/dash+xml"
+                source.url.contains(".mp4", true) -> "video/mp4"
+                source.url.contains(".webm", true) -> "video/webm"
+                source.url.contains(".mkv", true) -> "video/x-matroska"
+                else -> "application/octet-stream"
+            }
             val head = buildString {
                 append("HTTP/1.1 ").append(status).append("\r\n")
-                append("Content-Type: ").append(response.header("Content-Type") ?: "application/octet-stream").append("\r\n")
+                append("Content-Type: ").append(contentType).append("\r\n")
                 if (length >= 0) append("Content-Length: ").append(length).append("\r\n")
                 response.header("Content-Range")?.let { append("Content-Range: ").append(it).append("\r\n") }
                 append("Accept-Ranges: bytes\r\n")
