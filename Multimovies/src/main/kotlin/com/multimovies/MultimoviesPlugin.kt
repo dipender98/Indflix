@@ -672,8 +672,15 @@ class MultimoviesProvider : MainAPI() {
             val q = URLEncoder.encode(term, "UTF-8")
             val searchDoc = fetchDoc("$mainUrl/search?q=$q", timeoutSeconds = 8, required = false)
                 ?: continue
-            val candidate = searchDoc.select("article.poster-card").mapNotNull { it.candidateHref() }
-                .minByOrNull { titleDistance(it.second, title) }
+            val wantedYear = year?.take(4)?.toIntOrNull()
+            val candidate = searchDoc.select("article.poster-card").mapNotNull { card ->
+                card.candidateHref()?.let { (href, itemTitle) ->
+                    Triple(href, itemTitle, card.candidateYear())
+                }
+            }.filter { (_, _, candidateYear) ->
+                val cy = candidateYear?.toIntOrNull()
+                wantedYear == null || cy == null || cy in (wantedYear - 1)..(wantedYear + 1)
+            }.minByOrNull { titleDistance(it.second, title) }
                 ?.takeIf { titleDistance(it.second, title) <= 1 }
                 ?: continue
             val detailUrl = liveUrl(candidate.first)
@@ -700,6 +707,11 @@ class MultimoviesProvider : MainAPI() {
         }
         return null
     }
+
+    private fun Element.candidateYear(): String? =
+        selectFirst("p.poster-meta")?.text()?.let { Regex("""\d{4}""").find(it)?.value }
+            ?: selectFirst("span.date, .year, .extra span")?.text()
+                ?.let { Regex("""\d{4}""").find(it)?.value }
 
     private fun Element.candidateHref(): Pair<String, String>? {
         val a = selectFirst("a.poster-art[href], div.poster-caption a[href], a[href], div.data a h2, div.poster a")
@@ -1407,6 +1419,8 @@ class MultimoviesProvider : MainAPI() {
                         headers = srcHeaders,
                         tmdbId = meta?.tmdbId,
                         imdbId = meta?.imdbId,
+                        season = meta?.season,
+                        episode = meta?.episode,
                     )
                     pullSource(src, labelCounter, data, emitted, emittedUrls, found, noopSubtitle, callback,
                         firstLink = firstLink, cacheKey = data)
@@ -2150,6 +2164,30 @@ object MultiSourcePuller {
                 src.url, if (src.season != null) "tv" else "movie", src.season, src.episode,
             )?.takeIf { it != src.url } ?: return emptyList()
             return extractSource(src.copy(url = resolved, referer = src.url), onSubtitle)
+        }
+
+        if (hostOf(src.url).contains("vidrift.net")) {
+            val tmdb = src.tmdbId?.takeIf { it.matches(Regex("""\d{2,10}""")) }
+                ?: extractTmdbIdFromServerUrl(src.url)
+                ?: src.imdbId?.let { tmdbForImdb(it) }
+                ?: return emptyList()
+            val out = mutableListOf<ExtractorLink>()
+            for (u in VidriftExtractor.extract(tmdb, if (src.season != null) "tv" else "movie", src.season, src.episode)) {
+                val refererHeader = src.referer ?: src.url
+                out += newExtractorLink(
+                    source = src.name,
+                    name = src.name,
+                    url = u,
+                    type = linkTypeFor(u, m3u8Hint = true),
+                ) {
+                    referer = refererHeader
+                    quality = getQualityFromName(u)
+                    this.headers = src.headers + ("Referer" to refererHeader)
+                    extractorData = null
+                    audioTracks = emptyList()
+                }
+            }
+            return out
         }
 
         if (hostOf(src.url).contains("vidout.pages.dev")) {

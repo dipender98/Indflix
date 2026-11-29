@@ -879,6 +879,94 @@ object VsEmbedExtractor {
     }
 }
 
+object VidriftExtractor {
+
+    private const val BASE_URL = "https://embed.vidrift.net"
+
+    suspend fun extract(tmdbId: String, type: String, season: Int?, episode: Int?): List<String> {
+        if (!tmdbId.matches(Regex("""\d{2,10}"""))) return emptyList()
+        val path = if (type == "tv") "tv/$tmdbId/${season ?: 1}/${episode ?: 1}" else "movie/$tmdbId"
+        val html = HttpKit.get(
+            "$BASE_URL/embed/$path",
+            mapOf("Accept" to "*/*", "User-Agent" to ""),
+            10_000L,
+        ) ?: return emptyList()
+        val marker = html.indexOf("var embedMeta")
+        if (marker < 0) return emptyList()
+        val brace = html.indexOf('{', marker)
+        if (brace < 0) return emptyList()
+        val meta = balancedJson(html, brace)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        fun add(raw: String?) {
+            val u = raw?.trim().orEmpty()
+            if (u.startsWith("http")) out.add(u)
+        }
+        val token = meta.optString("playbackToken").orEmpty()
+        val parent = meta.optString("parent").orEmpty()
+        if (token.isNotBlank()) {
+            val sourcePath = if (type == "tv") "tv/$tmdbId/${season ?: 1}/${episode ?: 1}" else "movie/$tmdbId"
+            for (provider in listOf("titan", "atlas", "lyra", "orion")) {
+                if (out.isNotEmpty()) break
+                val api = "$BASE_URL/api/source/$sourcePath?token=${URLEncoder.encode(token, "UTF-8")}" +
+                    "&provider=$provider&parent=${URLEncoder.encode(parent, "UTF-8")}"
+                val jo = HttpKit.getJson(
+                    api,
+                    mapOf("Accept" to "application/json", "User-Agent" to ""),
+                    10_000L,
+                ) ?: continue
+                val streams = jo.optJSONArray("streams") ?: continue
+                for (i in 0 until streams.length()) {
+                    val stream = streams.optJSONObject(i) ?: continue
+                    add(stream.optString("url").ifBlank { stream.optString("proxyUrl") })
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            meta.optJSONArray("orionStreams")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val stream = arr.optJSONObject(i) ?: continue
+                    add(stream.optString("url").ifBlank { stream.optString("proxyUrl") })
+                }
+            }
+            add(meta.optString("evionUrl"))
+        }
+        if (out.isEmpty()) {
+            Regex("""https?://[^"'\s<>]+(?:\.m3u8|\.mp4)[^"'\s<>]*""").findAll(html)
+                .map { it.value }
+                .filter(::isMediaUrl)
+                .forEach(::add)
+        }
+        return out.toList()
+    }
+
+    private fun balancedJson(text: String, start: Int): String? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until text.length) {
+            val c = text[i]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    c == '\\' -> escaped = true
+                    c == '"' -> inString = false
+                }
+                continue
+            }
+            when (c) {
+                '"' -> inString = true
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return text.substring(start, i + 1)
+                }
+            }
+        }
+        return null
+    }
+}
+
 object VidoutExtractor {
 
     private const val BASE_URL = "https://raw.githubusercontent.com/Watchout2025/api/refs/heads/main/hls"

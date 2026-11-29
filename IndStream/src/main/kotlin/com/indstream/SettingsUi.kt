@@ -1804,14 +1804,22 @@ object SettingsUi {
                 row.addView(target)
             }
             add(content, row, 12)
-            fun priorityLabel(id: String): String =
-                if (id == Settings.PRIORITY_AUTO) "Automatic"
-                else ServerFarm.allServers.firstOrNull { it.id == id }?.name ?: "Automatic"
 
-            var priority = Settings.providerPriority()
+            fun defaultOrder(): List<String> =
+                (listOf(Settings.PRIORITY_DEFAULT) + ServerFarm.allServers.map { it.id }).distinct()
+
+            fun providerName(id: String): String =
+                ServerFarm.allServers.firstOrNull { it.id == id }?.name ?: id
+
+            fun prioritySummary(): String {
+                val order = Settings.providerPriorityOrder()
+                val first = providerName(order.firstOrNull() ?: Settings.PRIORITY_DEFAULT)
+                return if (order.size <= 1) first else "$first first"
+            }
+
             fun paint() {
                 chips.forEach { (count, target) -> markChip(target, count == selected) }
-                setState("performance", "$selected workers · ${priorityLabel(priority)}", true)
+                setState("performance", "$selected workers · ${prioritySummary()}", true)
             }
             paint()
             chips.forEach { (count, target) ->
@@ -1831,12 +1839,13 @@ object SettingsUi {
                 10,
             )
 
-            val priorityChip = chip(priorityLabel(priority))
+            val priorityChip = chip(prioritySummary())
             markChip(priorityChip, true)
             priorityChip.maxLines = 1
             priorityChip.ellipsize = TextUtils.TruncateAt.END
             priorityChip.maxWidth = dp(160)
             priorityChip.setOnClickListener {
+                val order = Settings.providerPriorityOrder().toMutableList()
                 val panel = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(24), dp(28), dp(24), dp(24))
@@ -1850,54 +1859,99 @@ object SettingsUi {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 }
-                titles.addView(label("Preferred provider", 21f, TEXT, medium = true))
+                titles.addView(label("Provider priority", 21f, TEXT, medium = true))
                 titles.addView(
-                    label("This host starts first; the rest keep racing.", 14f, TEXT_DIM)
+                    label("Top starts first. Move a host down for lower priority.", 14f, TEXT_DIM)
                         .apply { setPadding(0, dp(4), 0, 0) },
                 )
                 head.addView(titles)
+                val reset = iconButton("reset", "Reset provider order")
+                head.addView(reset)
                 val close = iconButton("close", "Close")
                 head.addView(close)
                 panel.addView(head)
 
                 val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
                 lateinit var picker: Dialog
-                fun choice(id: String, name: String) {
-                    val active = id == Settings.providerPriority()
-                    val dot = View(context).apply {
-                        background = if (active) circle(CONTROL) else circle(Color.TRANSPARENT, 2, BORDER)
-                        layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(10) }
+
+                fun step(kind: String, description: String, enabled: Boolean, onClick: () -> Unit): FrameLayout {
+                    val root = FrameLayout(context).apply {
+                        background = ripple(
+                            StateListDrawable().apply {
+                                addState(intArrayOf(android.R.attr.state_focused), rounded(SURFACE_HIGH, 12, 2, CONTROL))
+                                addState(intArrayOf(), rounded(SURFACE_HIGH, 12))
+                            },
+                        )
+                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(4) }
+                        isClickable = enabled
+                        isFocusable = enabled
+                        alpha = if (enabled) 1f else 0.4f
+                        contentDescription = description
+                        setOnClickListener { if (enabled) onClick() }
                     }
-                    val labelText = if (id == Settings.PRIORITY_DEFAULT) "$name · default" else name
-                    list.addView(
-                        LinearLayout(context).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            setPadding(dp(14), dp(13), dp(14), dp(13))
-                            background = ripple(rounded(SURFACE_LOW, 14))
-                            isClickable = true
-                            isFocusable = true
-                            addView(dot)
-                            addView(
-                                label(labelText, 15f, if (active) TEXT else TEXT_DIM, medium = active),
-                                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    root.addView(
+                        ImageView(context).apply {
+                            scaleType = ImageView.ScaleType.CENTER
+                            setImageDrawable(icon(kind, if (enabled) TEXT else TEXT_FAINT, 13))
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
                             )
-                            setOnClickListener {
-                                Settings.saveProviderPriority(context, id)
-                                priority = id
-                                priorityChip.text = priorityLabel(id)
-                                paint()
-                                picker.dismiss()
-                            }
                         },
-                        LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ).apply { bottomMargin = dp(6) },
                     )
+                    return root
                 }
 
-                choice(Settings.PRIORITY_AUTO, "Automatic")
-                ServerFarm.allServers.forEach { choice(it.id, it.name) }
+                fun render() {
+                    list.removeAllViews()
+                    order.forEachIndexed { index, id ->
+                        val item = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(12), dp(9), dp(8), dp(9))
+                            background = ripple(rounded(SURFACE_LOW, 14))
+                            layoutParams = LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ).apply { bottomMargin = dp(5) }
+                        }
+                        item.addView(
+                            label("${index + 1}", 13f, TEXT_DIM, medium = true).apply {
+                                gravity = Gravity.CENTER
+                                background = rounded(SURFACE_HIGH, 10)
+                                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                                contentDescription = "Position ${index + 1}"
+                            },
+                        )
+                        item.addView(
+                            label(providerName(id), 15f, TEXT, medium = true).apply {
+                                setPadding(dp(10), 0, dp(6), 0)
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                            },
+                            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                        )
+                        item.addView(
+                            step("up", "Move ${providerName(id)} up", index > 0) {
+                                val moved = order.removeAt(index)
+                                order.add(index - 1, moved)
+                                Settings.saveProviderPriorityOrder(context, order)
+                                paint()
+                                render()
+                            },
+                        )
+                        item.addView(
+                            step("down", "Move ${providerName(id)} down", index < order.lastIndex) {
+                                val moved = order.removeAt(index)
+                                order.add(index + 1, moved)
+                                Settings.saveProviderPriorityOrder(context, order)
+                                paint()
+                                render()
+                            },
+                        )
+                        list.addView(item)
+                    }
+                }
+
+                render()
                 val scroll = ScrollView(context).apply {
                     overScrollMode = View.OVER_SCROLL_NEVER
                     isVerticalScrollBarEnabled = false
@@ -1906,7 +1960,7 @@ object SettingsUi {
                 panel.addView(
                     scroll,
                     LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(390),
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(430),
                     ).apply { topMargin = dp(16) },
                 )
 
@@ -1924,6 +1978,13 @@ object SettingsUi {
                     (context.resources.displayMetrics.widthPixels * 0.86f).roundToInt(),
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 )
+                reset.setOnClickListener {
+                    order.clear()
+                    order.addAll(defaultOrder())
+                    Settings.saveProviderPriorityOrder(context, order)
+                    paint()
+                    render()
+                }
                 close.setOnClickListener { picker.dismiss() }
                 picker.show()
                 panel.alpha = 0f
@@ -1933,7 +1994,7 @@ object SettingsUi {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(
-                    label("Preferred provider", 14f, TEXT_DIM),
+                    label("Provider priority", 14f, TEXT_DIM),
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                 )
                 addView(priorityChip)
@@ -1941,28 +2002,27 @@ object SettingsUi {
             add(content, priorityRow, 10)
 
             fun paintPriority() {
-                priorityChip.text = priorityLabel(priority)
-                setState("performance", "$selected workers · ${priorityLabel(priority)}", true)
+                priorityChip.text = prioritySummary()
+                setState("performance", "$selected workers · ${prioritySummary()}", true)
             }
             paintPriority()
 
-            scope.state = { "${Settings.workerCount()}|${Settings.providerPriority()}" }
+            scope.state = { "${Settings.workerCount()}|${Settings.providerPriorityOrder().joinToString(",")}" }
             scope.restore = {
                 val parts = scope.baseline?.split('|').orEmpty()
                 selected = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it in choices } ?: 4
-                priority = parts.getOrNull(1)?.takeIf {
-                    it == Settings.PRIORITY_AUTO || ServerFarm.allServers.any { spec -> spec.id == it }
-                } ?: Settings.PRIORITY_DEFAULT
+                val savedOrder = parts.getOrNull(1)?.split(',')?.filter {
+                    ServerFarm.allServers.any { spec -> spec.id == it }
+                }.orEmpty()
                 Settings.saveWorkerCount(context, selected)
-                Settings.saveProviderPriority(context, priority)
+                Settings.saveProviderPriorityOrder(context, savedOrder.ifEmpty { defaultOrder() })
                 chips.forEach { (count, target) -> markChip(target, count == selected) }
                 paintPriority()
             }
             scope.reset = {
                 selected = 4
-                priority = Settings.PRIORITY_DEFAULT
                 Settings.saveWorkerCount(context, 4)
-                Settings.saveProviderPriority(context, Settings.PRIORITY_DEFAULT)
+                Settings.saveProviderPriorityOrder(context, defaultOrder())
                 chips.forEach { (count, target) -> markChip(target, count == selected) }
                 paintPriority()
             }

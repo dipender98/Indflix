@@ -206,10 +206,10 @@ object StreamEngine {
             ServerTier.ANIME to 1,
             ServerTier.DOWNLOAD to 2,
         )
-        val preferredProvider = Settings.providerPriority()
-            .takeIf { it != Settings.PRIORITY_AUTO }
+        val priorityOrder = Settings.providerPriorityOrder()
+            .withIndex().associate { (index, id) -> id to index }
         val orderedServers = servers.sortedWith(
-            compareByDescending<ServerSpec> { it.id == preferredProvider }
+            compareBy<ServerSpec> { priorityOrder[it.id] ?: Int.MAX_VALUE }
                 .thenBy { tierRank[it.tier] ?: 3 }
                 .thenBy { speedRank(it.speed) },
         )
@@ -2436,22 +2436,83 @@ object StreamEngine {
         return out.map { it.key to it.value }
     }
 
-    internal fun multimoviesApiHits(jsonText: String, base: String): List<Pair<String, String>> {
+    internal fun multimoviesApiHits(
+        jsonText: String,
+        base: String,
+        type: String? = null,
+    ): List<Pair<String, String>> {
         val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: return emptyList()
+        val wanted = when (type) {
+            "movie" -> "movie"
+            "tv", "series" -> "tv"
+            else -> null
+        }
         val out = LinkedHashMap<String, String>()
         val arrays = listOf("results", "movies", "tv_shows")
         arrays.forEach { key ->
             val arr = root.optJSONArray(key) ?: return@forEach
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
+                val kind = item.optString("type").trim().lowercase()
+                if (wanted != null && kind.isNotBlank() && kind != wanted) continue
                 val path = item.optString("url").trim()
-                val title = item.optString("title").trim()
+                val title = item.optString("title").trim().ifBlank { item.optString("name").trim() }
                 if (path.isBlank() || title.isBlank()) continue
+                val year = item.optInt("year", 0)
+                val label = if (year > 0) "$title ($year)" else title
                 val href = if (path.startsWith("http")) path else base.trimEnd('/') + "/" + path.trimStart('/')
-                out.putIfAbsent(href, title)
+                out.putIfAbsent(href, label)
             }
         }
         return out.map { it.key to it.value }
+    }
+
+    internal fun multimoviesEmbedProvider(url: String): String? = when {
+        url.contains("vidrift.net", ignoreCase = true) -> "vidrift"
+        url.contains("vidbolt.xyz", ignoreCase = true) -> "vidbolt"
+        url.contains("vidout.pages.dev", ignoreCase = true) -> "vidout"
+        else -> null
+    }
+
+    internal fun vidoutUrls(body: String): List<String> {
+        val text = body.trim()
+        if (text.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        fun add(value: String?) {
+            val u = value?.trim().orEmpty()
+            if (u.startsWith("http") && (u.contains(".m3u8", true) || u.contains(".mp4", true))) out.add(u)
+        }
+        fun walk(value: Any?) {
+            when (value) {
+                is org.json.JSONObject -> value.keys().forEach { key -> walk(value.opt(key)) }
+                is org.json.JSONArray -> for (i in 0 until value.length()) walk(value.opt(i))
+                is String -> add(value)
+            }
+        }
+        runCatching {
+            if (text.startsWith("[")) walk(org.json.JSONArray(text)) else walk(org.json.JSONObject(text))
+        }
+        if (out.isEmpty()) text.lineSequence().forEach(::add)
+        return out.toList()
+    }
+
+    private suspend fun resolveVidout(
+        spec: ServerSpec, tmdbId: Int, type: String, season: Int,
+    ): List<RawStream> {
+        val path = if (type == "movie") "movie/$tmdbId" else "tv/$tmdbId/S${season.coerceAtLeast(1)}.json"
+        val body = fetchText(
+            "https://raw.githubusercontent.com/Watchout2025/api/refs/heads/main/hls/$path",
+            timeoutSec = 10,
+        ) ?: return emptyList()
+        return vidoutUrls(body).map { url ->
+            RawStream(
+                serverId = spec.id, serverName = spec.name, url = url,
+                isM3u8 = url.contains(".m3u8", true),
+                referer = "https://vidout.pages.dev/",
+                qualityHint = heightHintOf(url),
+                extraHeaders = mapOf("Referer" to "https://vidout.pages.dev/"),
+            )
+        }
     }
 
     internal fun titleHits(html: String, base: String): List<Pair<String, String>> {
@@ -3220,7 +3281,7 @@ object StreamEngine {
                 }.getOrNull()
             }
             val apiHits = apiJson?.takeIf { !htmlLooksLikeChallenge(it) }
-                ?.let { multimoviesApiHits(it, candidate) }.orEmpty()
+                ?.let { multimoviesApiHits(it, candidate, type) }.orEmpty()
             if (apiHits.isNotEmpty()) { base = candidate; hits = apiHits; break }
             val html = withTimeoutOrNull(12_000L) {
                 catching {
@@ -3244,6 +3305,26 @@ object StreamEngine {
             val resolved = coroutineScope {
                 embeds.map { embed ->
                     async {
+                        val custom = when (multimoviesEmbedProvider(embed)) {
+                            "vidrift" -> runCatching {
+                                resolveVidrift(spec.copy(recordHealth = false), tmdbId, type, season, episode)
+                            }.getOrDefault(emptyList())
+                            "vidbolt" -> {
+                                val vidbolt = ServerFarm.allServers.firstOrNull { it.id == "vidbolt" }
+                                if (vidbolt == null) emptyList()
+                                else runCatching {
+                                    resolveVidbolt(
+                                        vidbolt.copy(id = spec.id, name = spec.name, recordHealth = false),
+                                        tmdbId, type, season, episode,
+                                    )
+                                }.getOrDefault(emptyList())
+                            }
+                            "vidout" -> runCatching {
+                                resolveVidout(spec.copy(recordHealth = false), tmdbId, type, season)
+                            }.getOrDefault(emptyList())
+                            else -> emptyList()
+                        }
+                        if (custom.isNotEmpty()) return@async custom
                         val embedSpec = spec.copy(
                             id = "mm-embed",
                             movieUrl = embed,
