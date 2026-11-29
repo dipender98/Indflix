@@ -2,14 +2,14 @@
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/IndStream.cs3",
         "status": 1,
-        "version": 136,
+        "version": 128,
         "name": "IndStream",
         "internalName": "IndStream",
         "authors": [
             "Indflix"
         ],
         "description": "Federated embed-server resolver keyed by TMDB/IMDB id. Races dozens of independent HLS/DASH servers, picks the fastest CDN per title, and exposes multi-language audio + per-quality links.",
-        "fileSize": 472176,
+        "fileSize": 486804,
         "repositoryUrl": "https://github.com/senpaiorbit/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -17,21 +17,21 @@
             "TvSeries",
             "Live"
         ],
-        "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
+        "iconUrl": "https://raw.githubusercontent.com/senpaiorbit/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-d0427c965efe3a5c279381c9ce85f93370d13f2c0b505a5cd0f82e24c28836c2"
+        "fileHash": "sha256-84e8737364238ba76235b85efe98089b82e47840578ebf605eec54f73f8a0ff1"
     },
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/Multimovies.cs3",
         "status": 1,
-        "version": 55,
+        "version": 52,
         "name": "Multimovies",
         "internalName": "Multimovies",
         "authors": [
             "Indflix"
         ],
         "description": "Fast and Multi-Language Provider",
-        "fileSize": 136144,
+        "fileSize": 136184,
         "repositoryUrl": "https://github.com/senpaiorbit/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -41,9 +41,9 @@
             "AnimeMovie",
             "Cartoon"
         ],
-        "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Multimovies/icon.png",
+        "iconUrl": "https://raw.githubusercontent.com/senpaiorbit/Indflix/main/Multimovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-48ebb00be4622c6a777785a6d0a55c44b67cc1959d2b48ab6f0cbcc2b0d097cc"
+        "fileHash": "sha256-fd119f5885f3d7d3e8324bd09a0c78d3be3ce684196a9642bfb7695206e7361b"
     },
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/Vegamovies.cs3",
@@ -62,8 +62,8 @@
             "Movie",
             "TvSeries"
         ],
-        "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
+        "iconUrl": "https://raw.githubusercontent.com/senpaiorbit/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-3d7bcd4dcfae2beb1cefb3f15327039203e55035c4581edc49d6c306863a542a"
+        "fileHash": "sha256-ea96312facef215c40b66ae7417f8e5c6165c745d5ffd410aa0cc2328fc706f3"
     }
 ]
