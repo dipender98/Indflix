@@ -1,11 +1,9 @@
 package Test
 
 import com.indstream.ScrapeBandwidth
-import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import okio.Buffer
 
@@ -21,10 +19,12 @@ class BandwidthTest {
     }
 
     @Test
-    fun exhaustedBudgetStopsARead() {
+    fun exhaustedBudgetStopsAtEofWithoutThrowing() {
         val source = Buffer().write(ByteArray(16 * 1024) { 1 })
         val limited = ScrapeBandwidth.limited(source) { false }
-        assertFailsWith<IOException> { limited.read(Buffer(), 8 * 1024) }
+        val sink = Buffer()
+        assertEquals(8 * 1024L, limited.read(sink, 8 * 1024))
+        assertEquals(-1L, limited.read(sink, 8 * 1024))
     }
 
     @Test
@@ -47,5 +47,7 @@ class BandwidthTest {
         assertTrue(ScrapeBandwidth.isMediaUrl("https://cdn.test/master.m3u8?t=1"))
         assertTrue(ScrapeBandwidth.isMediaUrl("https://cdn.test/seg-1.ts"))
         assertFalse(ScrapeBandwidth.isMediaUrl("https://tooniboy.xyz/series/naruto"))
+        assertFalse(ScrapeBandwidth.shouldLimit("https://api.themoviedb.org/3/search/movie?query=x"))
+        assertTrue(ScrapeBandwidth.shouldLimit("https://tooniboy.xyz/search/all?q=x"))
     }
 }

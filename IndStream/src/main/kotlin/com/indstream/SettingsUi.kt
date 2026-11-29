@@ -1845,6 +1845,78 @@ object SettingsUi {
             "provider", TONE_PRIMARY, performanceBody,
         )
 
+        val networkBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
+            var cloudflare = Settings.cloudflareDnsEnabled()
+            var githubProxy = Settings.githubProxyEnabled()
+            val cloudflareOpt = option(
+                "Cloudflare DNS",
+                "Resolve hostnames through Cloudflare 1.1.1.1 DNS-over-HTTPS. Useful when an ISP DNS blocks provider domains.",
+            )
+            cloudflareOpt.dot.visibility = View.GONE
+            val githubOpt = option(
+                "GitHub proxy",
+                "Fetch raw GitHub files through ghproxy.net when GitHub is blocked. Third-party proxy; disable if GitHub is reachable.",
+            )
+            githubOpt.dot.visibility = View.GONE
+
+            fun networkState(): String =
+                "DNS ${if (cloudflare) "on" else "off"} · GitHub ${if (githubProxy) "on" else "off"}"
+
+            fun paintNetwork() {
+                paintOption(cloudflareOpt, cloudflare)
+                paintOption(githubOpt, githubProxy)
+                setState("network", networkState(), cloudflare || githubProxy)
+            }
+
+            val cloudflareToggle = smallToggleState(cloudflare) { on ->
+                cloudflare = on
+                Settings.saveCloudflareDns(context, on)
+                paintNetwork()
+            }
+            cloudflareOpt.root.addView(
+                cloudflareToggle.root,
+                LinearLayout.LayoutParams(dp(52), dp(32)).apply { leftMargin = dp(6) },
+            )
+
+            val githubToggle = smallToggleState(githubProxy) { on ->
+                githubProxy = on
+                Settings.saveGithubProxy(context, on)
+                paintNetwork()
+            }
+            githubOpt.root.addView(
+                githubToggle.root,
+                LinearLayout.LayoutParams(dp(52), dp(32)).apply { leftMargin = dp(6) },
+            )
+
+            add(content, cloudflareOpt.root, 12)
+            add(content, githubOpt.root, 8)
+            paintNetwork()
+
+            var baseCloudflare = false
+            var baseGithub = false
+            fun applyNetwork(cf: Boolean, gh: Boolean) {
+                cloudflare = cf
+                githubProxy = gh
+                Settings.saveCloudflareDns(context, cf)
+                Settings.saveGithubProxy(context, gh)
+                cloudflareToggle.setChecked(cf, false)
+                githubToggle.setChecked(gh, false)
+                paintNetwork()
+            }
+            scope.onBegin = {
+                baseCloudflare = Settings.cloudflareDnsEnabled()
+                baseGithub = Settings.githubProxyEnabled()
+            }
+            scope.state = { "${Settings.cloudflareDnsEnabled()}#${Settings.githubProxyEnabled()}" }
+            scope.restore = { applyNetwork(baseCloudflare, baseGithub) }
+            scope.reset = { applyNetwork(false, false) }
+        }
+        sections += SectionSpec(
+            "network", "Network",
+            "DNS and GitHub fallback",
+            "performance", TONE_PRIMARY, networkBody,
+        )
+
         val priorityBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
             fun providerName(id: String): String =
                 ServerFarm.allServers.firstOrNull { it.id == id }?.name ?: id

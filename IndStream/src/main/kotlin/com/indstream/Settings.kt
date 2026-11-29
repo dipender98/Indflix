@@ -35,6 +35,8 @@ object Settings {
     private const val M3U_ENABLED = "m3u_enabled"
     private const val M3U_SOURCES = "m3u_sources"
     private const val BETTER_POSTERS = "better_posters"
+    private const val CLOUDFLARE_DNS = "cloudflare_dns"
+    private const val GITHUB_PROXY = "github_proxy"
 
     @Volatile
     private var appContext: Context? = null
@@ -166,6 +168,12 @@ object Settings {
 
     @Volatile
     private var betterPostersCached: Boolean? = null
+
+    @Volatile
+    private var cloudflareDnsCached: Boolean? = null
+
+    @Volatile
+    private var githubProxyCached: Boolean? = null
 
     @Volatile
     private var aiProviderCached: String? = null
@@ -720,6 +728,48 @@ object Settings {
                 .edit().putBoolean(BETTER_POSTERS, on).apply()
         }
         betterPostersCached = on
+        appContext = context.applicationContext
+    }
+
+    fun cloudflareDnsEnabled(): Boolean {
+        if (cloudflareDnsCached == null) {
+            cloudflareDnsCached = appContext?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getBoolean(CLOUDFLARE_DNS, false)
+                }.getOrDefault(false)
+            } ?: false
+        }
+        return cloudflareDnsCached == true
+    }
+
+    fun saveCloudflareDns(context: Context, on: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(CLOUDFLARE_DNS, on).apply()
+        }
+        cloudflareDnsCached = on
+        appContext = context.applicationContext
+    }
+
+    fun githubProxyEnabled(): Boolean {
+        if (githubProxyCached == null) {
+            githubProxyCached = appContext?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getBoolean(GITHUB_PROXY, false)
+                }.getOrDefault(false)
+            } ?: false
+        }
+        return githubProxyCached == true
+    }
+
+    fun saveGithubProxy(context: Context, on: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(GITHUB_PROXY, on).apply()
+        }
+        githubProxyCached = on
         appContext = context.applicationContext
     }
 

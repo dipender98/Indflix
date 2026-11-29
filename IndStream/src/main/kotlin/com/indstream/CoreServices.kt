@@ -30,7 +30,6 @@ object HttpKit {
     const val DEFAULT_TIMEOUT = 12L
     private const val PROBE_FRONT_BYTES = 128L * 1024L
     private const val PROBE_TAIL_BYTES = 256L * 1024L
-    private const val PROBE_MIN_BUDGET = 64L * 1024L
 
     val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
     val commonHeaders = mapOf("User-Agent" to userAgent)
@@ -99,12 +98,11 @@ object HttpKit {
     }
 
     private suspend fun fetchRange(url: String, range: String, hdrs: Map<String, String>): ByteArray? {
-        if (!ScrapeBandwidth.hasBudget(PROBE_MIN_BUDGET)) return null
         return withTimeoutOrNull(3000L) {
             attempt {
-                val bytes = app.get(url, timeout = 3, headers = hdrs + mapOf("Range" to "bytes=$range"))
+                app.get(url, timeout = 3, headers = hdrs + mapOf("Range" to "bytes=$range"))
                     .body.bytes()
-                bytes.takeIf { ScrapeBandwidth.charge(it.size.toLong()) }
+                    .also { ScrapeBandwidth.charge(it.size.toLong()) }
             }
         }
     }

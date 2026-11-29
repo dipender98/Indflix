@@ -1,7 +1,6 @@
 package com.indstream
 
 import com.lagradost.cloudstream3.app
-import java.io.IOException
 import okhttp3.Interceptor
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.asResponseBody
@@ -25,6 +24,15 @@ object ScrapeBandwidth {
     private var windowStartedAt = 0L
     private var windowUsed = 0L
 
+    private val EXEMPT_HOSTS = setOf(
+        "api.themoviedb.org",
+        "image.tmdb.org",
+        "api.github.com",
+        "github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+    )
+
     private val MEDIA_PATH = Regex(
         """\.(?:m3u8|mpd|ts|m4s|mp4|webm|key|vtt|srt|ass|ssa|jpg|jpeg|png|webp|gif|avif)(?:$|[?#])|""" +
             """/(?:master|index|playlist|manifest)(?:$|[?#])|""" +
@@ -46,6 +54,11 @@ object ScrapeBandwidth {
     }
 
     internal fun isMediaUrl(url: String): Boolean = MEDIA_PATH.containsMatchIn(url)
+
+    internal fun shouldLimit(url: String): Boolean {
+        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return false
+        return host !in EXEMPT_HOSTS
+    }
 
     internal fun isTextContentType(contentType: String?): Boolean {
         val type = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return false
@@ -83,14 +96,16 @@ object ScrapeBandwidth {
     internal fun limited(source: Source, onCharge: (Long) -> Boolean = ::charge): Source =
         object : ForwardingSource(source) {
             private var read = 0L
+            private var exhausted = false
 
             override fun read(sink: Buffer, byteCount: Long): Long {
+                if (exhausted) return -1L
                 val allowed = minOf(byteCount, MAX_TEXT_RESPONSE_BYTES - read)
                 if (allowed <= 0L) return -1L
                 val count = super.read(sink, allowed)
                 if (count > 0L) {
                     read += count
-                    if (!onCharge(count)) throw IOException("scrape bandwidth window exhausted")
+                    if (!onCharge(count)) exhausted = true
                 }
                 return count
             }
@@ -106,14 +121,16 @@ object ScrapeBandwidth {
 
 internal class ScrapeBandwidthInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
-        val url = chain.request().url.toString()
-        if (!ScrapeBandwidth.isMediaUrl(url) && !ScrapeBandwidth.hasBudget()) {
-            throw IOException("scrape bandwidth window exhausted")
+        if (!ScrapeBandwidth.shouldLimit(chain.request().url.toString())) {
+            return chain.proceed(chain.request())
         }
         val response = chain.proceed(chain.request())
         val body = response.body
         if (!ScrapeBandwidth.isTextContentType(body.contentType()?.toString())) return response
-        val limited = ScrapeBandwidth.limited(body.source()).buffer()
+        val limited = ScrapeBandwidth.limited(body.source()) { bytes ->
+            ScrapeBandwidth.charge(bytes)
+            true
+        }.buffer()
         return response.newBuilder()
             .body(limited.asResponseBody(body.contentType(), body.contentLength()))
             .build()
