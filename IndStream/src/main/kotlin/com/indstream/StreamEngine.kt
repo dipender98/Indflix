@@ -799,34 +799,10 @@ object StreamEngine {
             return emptyList()
         }
 
-        if (spec.id == "videm") {
-            val result = resolveVidem(spec, tmdbId, imdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "videm", result.size); return result }
-            Reporting.failServer(spec, "videm returned no streams")
-            return emptyList()
-        }
-        if (spec.id == "ezvidapi") {
-            val result = resolveEzvidapi(spec, tmdbId, imdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "ezvidapi", result.size); return result }
-            Reporting.failServer(spec, "ezvidapi returned no streams")
-            return emptyList()
-        }
-        if (spec.id == "8stream") {
-            val result = resolve8Stream(spec, imdbId, type)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "8stream api", result.size); return result }
-            Reporting.failServer(spec, "8stream returned no streams")
-            return emptyList()
-        }
         if (spec.id == "netmirror") {
             val result = resolveNetmirror(spec, tmdbId, type, season, episode)
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, "netmirror api", result.size); return result }
             Reporting.failServer(spec, "netmirror returned no streams")
-            return emptyList()
-        }
-        if (spec.id == "vixsrc") {
-            val result = resolveVixsrc(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vixsrc signed hls", result.size); return result }
-            Reporting.failServer(spec, "vixsrc returned no streams")
             return emptyList()
         }
         if (spec.id == "4khdhub") {
@@ -1024,7 +1000,7 @@ object StreamEngine {
         return emptyList()
     }
 
-    private suspend fun probeAudioHeight(url: String, referer: String?): Pair<String, Int> {
+    internal suspend fun probeAudioHeight(url: String, referer: String?): Pair<String, Int> {
         val isAdaptive = url.contains(".m3u8", ignoreCase = true) || url.contains(".mpd", ignoreCase = true)
         if (!isAdaptive) return "" to 0
         val text = withTimeoutOrNull(3000L) {
@@ -1041,7 +1017,7 @@ object StreamEngine {
         return label to height
     }
 
-    private fun probeAudioInlineHeight(manifestText: String?): Pair<String, Int> {
+    internal fun probeAudioInlineHeight(manifestText: String?): Pair<String, Int> {
         if (manifestText.isNullOrBlank()) return "" to 0
         return manifestAudioLabel(manifestText) to ManifestKit.bestHeightOf(manifestText, "")
     }
@@ -2205,77 +2181,6 @@ object StreamEngine {
         return LinkNaming.languageNameOrNull(base)
     }
 
-    private suspend fun resolveVixsrc(
-        spec: ServerSpec,
-        tmdbId: Int?,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream> {
-        val id = tmdbId ?: return emptyList()
-        if (type != "movie" && (season <= 0 || episode <= 0)) return emptyList()
-        val base = "https://vixsrc.to"
-        val apiUrl = if (type == "movie") "$base/api/movie/$id"
-        else "$base/api/tv/$id/$season/$episode"
-        val apiHeaders = okHeaders("$base/") + mapOf(
-            "Accept" to "application/json, text/javascript, */*; q=0.01",
-            "Origin" to base,
-        )
-        val apiText = withTimeoutOrNull(8_000L) {
-            catching { app.get(apiUrl, timeout = 8, headers = apiHeaders).text }.getOrNull()
-        } ?: run { Log.w("VixSrc", "api no response"); return emptyList() }
-        val src = catching { org.json.JSONObject(apiText).optString("src") }
-            .getOrNull()?.takeIf { it.isNotBlank() }
-            ?: run { Log.w("VixSrc", "no src in api response"); return emptyList() }
-        val embedUrl = if (src.startsWith("http")) src else base + src
-        val html = withTimeoutOrNull(8_000L) {
-            catching { app.get(embedUrl, timeout = 8, headers = okHeaders(apiUrl)).text }.getOrNull()
-        } ?: run { Log.w("VixSrc", "embed page no response"); return emptyList() }
-        val (token, expires, playlist) = vixsrcTokenData(html)
-            ?: run { Log.w("VixSrc", "no token/expires/playlist in embed"); return emptyList() }
-        if (!vixsrcTokenFresh(expires, System.currentTimeMillis())) {
-            Log.w("VixSrc", "token expired, skipping")
-            return emptyList()
-        }
-        val absPlaylist = HttpKit.resolveUrl(embedUrl, playlist)
-        val sep = if (absPlaylist.contains("?")) "&" else "?"
-        val masterUrl = "$absPlaylist${sep}token=$token&expires=$expires&h=1"
-        val masterText = withTimeoutOrNull(8_000L) {
-            catching { app.get(masterUrl, timeout = 8, headers = okHeaders(apiUrl)).text }.getOrNull()
-        } ?: run { Log.w("VixSrc", "master fetch failed"); return emptyList() }
-        val (label, h) = probeAudioInlineHeight(masterText)
-        return listOf(
-            RawStream(
-                serverId = spec.id, serverName = spec.name,
-                url = masterUrl, isM3u8 = true, referer = apiUrl,
-                qualityHint = h, audioLabel = label,
-                inlineManifest = masterText.takeIf { it.contains("#EXT-X-STREAM-INF") },
-                extraHeaders = mapOf("User-Agent" to HttpKit.userAgent),
-            )
-        )
-    }
-
-    internal fun vixsrcTokenData(html: String): Triple<String, String, String>? {
-        fun field(key: String, from: Int = 0): Pair<String, Int>? {
-            val ki = html.indexOf(34.toChar() + key + 34.toChar(), from).takeIf { it >= 0 } ?: return null
-            val ci = html.indexOf(58.toChar(), ki).takeIf { it >= 0 } ?: return null
-            var si = ci + 1
-            while (si < html.length && (html[si] == 32.toChar() || html[si] == 34.toChar() || html[si] == 39.toChar())) si++
-            var ei = si
-            while (ei < html.length && html[ei] != 34.toChar() && html[ei] != 39.toChar()) ei++
-            if (ei <= si) return null
-            return html.substring(si, ei) to ei
-        }
-        val (token, p1) = field("token") ?: return null
-        val (expires, p2) = field("expires", p1) ?: return null
-        val (playlist, _) = field("url", p2) ?: return null
-        return Triple(token, expires, playlist)
-    }
-
-    internal fun vixsrcTokenFresh(expires: String, nowMs: Long): Boolean {
-        val exp = expires.toLongOrNull() ?: return false
-        return exp * 1000 - 60_000 >= nowMs
-    }
 
     internal fun releaseLanguageOf(text: String?): String {
         val raw = text.orEmpty()
@@ -5095,166 +5000,6 @@ object StreamEngine {
         val type = probe.second.lowercase()
         if (code !in 200..299) return true
         return type.startsWith("image/") || type.contains("text/html") || type.contains("application/json")
-    }
-
-    private suspend fun resolveVidem(
-        spec: ServerSpec,
-        tmdbId: Int?,
-        imdbId: String?,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream> {
-        val imdb = imdbId ?: run { Log.w("VidEm", "imdbId required"); return emptyList() }
-        val embedUrl = if (type == "movie") "https://videm.xyz/embed/movie/$imdb"
-        else "https://videm.xyz/embed/tv/$imdb/$season/$episode"
-        val referer = "https://videm.xyz/"
-        Log.d("VidEm", "GET $embedUrl")
-
-        val pageText = withTimeoutOrNull((spec.timeoutSec - 2).coerceAtLeast(4) * 1000L) {
-            catching { app.get(embedUrl, timeout = ((spec.timeoutSec - 2).coerceAtLeast(4)).toLong(), headers = okHeaders(referer)).text }.getOrNull()
-        } ?: run { Log.w("VidEm", "embed page fetch failed"); return emptyList() }
-
-        val qStart = pageText.indexOf("Q = {")
-        if (qStart < 0) { Log.w("VidEm", "no Q object on page"); return emptyList() }
-        val qJson = extractBalancedJson(pageText, qStart + 4) ?: run {
-            Log.w("VidEm", "Q object unparseable"); return emptyList()
-        }
-        val q = catching { org.json.JSONObject(qJson) }.getOrElse {
-            Log.w("VidEm", "Q not JSON: ${safeSnippet(qJson)}"); return emptyList()
-        }
-        val token = q.optString("t").takeIf { it.isNotBlank() } ?: run {
-            Log.w("VidEm", "Q has no token"); return emptyList()
-        }
-        val ssr = q.optJSONObject("ssr") ?: run { Log.w("VidEm", "Q has no ssr"); return emptyList() }
-        val servers = ssr.optJSONArray("servers") ?: run { Log.w("VidEm", "ssr has no servers"); return emptyList() }
-
-        val out = mutableListOf<RawStream>()
-        for (i in 0 until servers.length()) {
-            val sv = servers.optJSONObject(i) ?: continue
-            val ref = sv.optString("ref").takeIf { it.isNotBlank() } ?: continue
-            val svName = sv.optString("name").ifBlank { "VidEm" }
-            val lang = sv.optString("lang").ifBlank { "" }
-            val playApi = "https://videm.xyz/api.php?a=play&ref=${java.net.URLEncoder.encode(ref, "UTF-8")}" +
-                "&t=${java.net.URLEncoder.encode(token, "UTF-8")}"
-            val playJsonText = withTimeoutOrNull(6_000L) {
-                catching { app.get(playApi, timeout = 6, headers = okHeaders(referer)).text }.getOrNull()
-            } ?: continue
-            val playJson = catching { org.json.JSONObject(playJsonText) }.getOrElse { continue }
-            val streamPath = playJson.optString("url").takeIf { it.isNotBlank() } ?: continue
-            val streamUrl = if (streamPath.startsWith("http")) streamPath
-            else "https://videm.xyz$streamPath"
-            val audio = LinkNaming.languageLabel(lang).ifBlank {
-                LinkNaming.languageLabel(svName.substringAfter("Server "))
-            }
-            val isHindi = audio.contains("Hindi")
-            out += RawStream(
-                serverId = spec.id, serverName = "${spec.name} ${svName.substringAfter("Server ")}".trim(),
-                url = streamUrl,
-                isM3u8 = playJson.optString("type") == "hls" || streamUrl.contains(".m3u8", true),
-                referer = null, qualityHint = 0,
-                audioPriority = if (isHindi) 4 else 1,
-                audioLabel = audio,
-            )
-        }
-        Log.d("VidEm", "got ${out.size} streams from ${servers.length()} server refs")
-        return out
-    }
-
-
-    private suspend fun resolveEzvidapi(
-        spec: ServerSpec,
-        tmdbId: Int?,
-        imdbId: String?,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream> {
-        val id = if (spec.idType == ServerIdType.IMDB) imdbId ?: return emptyList() else tmdbId?.toString() ?: return emptyList()
-        val apiUrl = if (type == "movie") {
-            "https://ezvidapi.com/movie/vidsrc/$id"
-        } else {
-            "https://ezvidapi.com/tv/vidsrc/$id/$season/$episode"
-        }
-        val referer = "https://ezvidapi.com/"
-        Log.d("EzvidAPI", "Fetching $apiUrl")
-        val jsonText = withTimeoutOrNull(8_000L) {
-            catching { app.get(apiUrl, timeout = 8, headers = okHeaders(referer)).text }.getOrNull()
-        } ?: return emptyList()
-
-        val json = catching { org.json.JSONObject(jsonText) }.getOrNull()
-        val streamUrl = json?.optString("url")?.takeIf { it.isNotBlank() }
-            ?: json?.optString("stream")?.takeIf { it.isNotBlank() }
-            ?: jsonText.trim().takeIf { it.startsWith("http") }
-
-        if (streamUrl == null) {
-            Log.w("EzvidAPI", "No URL in response: ${safeSnippet(jsonText)}")
-            return emptyList()
-        }
-
-        val (label, h) = probeAudioHeight(streamUrl, referer)
-        return listOf(
-            RawStream(
-                serverId = spec.id, serverName = spec.name,
-                url = streamUrl, isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true),
-                referer = referer, qualityHint = h,
-                audioLabel = label
-            )
-        )
-    }
-
-    private suspend fun resolve8Stream(
-        spec: ServerSpec,
-        imdbId: String?,
-        type: String,
-    ): List<RawStream> {
-        val imdb = imdbId?.takeIf { it.isNotBlank() } ?: return emptyList()
-        if (type != "movie") {
-            throw CleanMissException("tv not supported (no episode targeting in the API)")
-        }
-        val base = "https://8-stream-api.vercel.app"
-        val headers = okHeaders("$base/")
-        val infoText = withTimeoutOrNull(8_000L) {
-            catching { app.get("$base/api/v1/mediaInfo?id=$imdb", timeout = 8, headers = headers).text }.getOrNull()
-        } ?: run { Log.w("8Stream", "no mediaInfo response"); return emptyList() }
-        val root = catching { org.json.JSONObject(infoText) }.getOrElse {
-            Log.w("8Stream", "mediaInfo not JSON"); return emptyList()
-        }
-        val data = root.optJSONObject("data") ?: run { Log.w("8Stream", "no data object"); return emptyList() }
-        val key = data.optString("key")
-        val playlist = data.optJSONArray("playlist") ?: run { Log.w("8Stream", "no playlist"); return emptyList() }
-
-        val out = mutableListOf<RawStream>()
-        kotlinx.coroutines.coroutineScope {
-            (0 until playlist.length()).mapNotNull { i ->
-                val entry = playlist.optJSONObject(i) ?: return@mapNotNull null
-                val lang = entry.optString("title")
-                val file = entry.optString("file").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                async {
-                    val linkJson = withTimeoutOrNull(8_000L) {
-                        catching {
-                            app.post("$base/api/v1/getStream", timeout = 8, headers = headers,
-                                json = mapOf("file" to file, "key" to key))
-                        }.getOrNull()
-                    } ?: return@async
-                    val link = catching {
-                        org.json.JSONObject(linkJson.text).optJSONObject("data")?.optString("link")
-                    }.getOrNull()?.takeIf { it.startsWith("http") } ?: return@async
-                    synchronized(out) {
-                        val audio = LinkNaming.languageLabel(lang)
-                        out += RawStream(
-                            serverId = spec.id, serverName = spec.name,
-                            url = link, isM3u8 = link.contains(".m3u8", ignoreCase = true),
-                            referer = "$base/", qualityHint = 0,
-                            audioPriority = if (audio.contains("Hindi")) 4 else 1,
-                            audioLabel = audio,
-                        )
-                    }
-                }
-            }.awaitAll()
-        }
-        Log.d("8Stream", "got ${out.size} language streams")
-        return out
     }
 
     private suspend fun resolveJsonApi(
