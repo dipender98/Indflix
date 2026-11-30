@@ -9,7 +9,7 @@
             "Indflix"
         ],
         "description": "Federated embed-server resolver keyed by TMDB/IMDB id. Races dozens of independent HLS/DASH servers, picks the fastest CDN per title, and exposes multi-language audio + per-quality links.",
-        "fileSize": 496411,
+        "fileSize": 496563,
         "repositoryUrl": "https://github.com/senpaiorbit/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -19,7 +19,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-137e791403f657450c5b4182fdd11dfe5d3bb29532a13ffeb1244763c8e1cdc8"
+        "fileHash": "sha256-288821756282f37445c80697da90c6e64a011fbdb39cdb668caf31c35bba9b25"
     },
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/Multimovies.cs3",
@@ -43,7 +43,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Multimovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-ab3da335263da617d2063305df9607d0061ff9d8cfeb320fbe2b981493dbae15"
+        "fileHash": "sha256-81501df8fbcd4367bec662e9fa8d0b0bb66bf9ced0bac2b9b4136382d1819ef4"
     },
     {
         "url": "https://raw.githubusercontent.com/senpaiorbit/Indflix/builds/Vegamovies.cs3",
@@ -64,6 +64,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-c4205c8b48dd22814ec31800ebded6c38aa647599c6cf7b8665550b153a96de0"
+        "fileHash": "sha256-135997bec7ab14b2fdc5de0857be01fbedd11545cb037f68ffb4ed5da68f0eec"
     }
 ]
