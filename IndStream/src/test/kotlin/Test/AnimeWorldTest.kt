@@ -19,8 +19,10 @@ class AnimeWorldTest {
         assertEquals(ServerIdType.TMDB, s.idType)
         assertEquals(45, s.timeoutSec)
         assertTrue(s.animeOnly, "anime catalog must not run for live-action titles")
+        assertEquals("https://animesalt.cx/?s={id}", s.movieUrl)
+        assertEquals("https://animesalt.cx/", s.referer)
         assertEquals(
-            setOf("Hindi", "Tamil", "Telugu", "Malayalam", "Bengali"),
+            setOf("Hindi", "Tamil", "Telugu", "Malayalam", "Bengali", "English", "Japanese"),
             s.declaredLanguages,
         )
     }
@@ -204,5 +206,26 @@ class AnimeWorldTest {
         assertNull(StreamEngine.animePlayerId("<iframe src=\"/dub-player/t/1/\"></iframe>"))
         assertEquals("Kimi no Na wa", StreamEngine.animeUnescape("<b>Kimi no Na wa</b>"))
         assertEquals("A & B's Show", StreamEngine.animeUnescape("A &amp; B&#039;s Show"))
+    }
+
+    @Test
+    fun animeWorld_abyssLinksParseLanguageAndHost() {
+        val payload = """
+            [{"language":"Hindi","link":"https://player.abyssplayer.com/uDCBfjPV0"},
+             {"language":"English","link":"https://player.abyssplayer.com/m2w1h4Qch"}]
+        """.trimIndent()
+        val encoded = java.util.Base64.getEncoder().encodeToString(payload.toByteArray())
+        val html = """<iframe data-src="https://animesalt.cx/wp-content/themes/torofilm/public/plyr/player.php?data=$encoded"></iframe>"""
+        val links = StreamEngine.animeAbyssLinks(html)
+        assertEquals(listOf("Hindi", "English"), links.map { it.language })
+        assertEquals("https://player.abyssplayer.com/uDCBfjPV0", links[0].url)
+        assertTrue(StreamEngine.animeAbyssLinks("<html>no player</html>").isEmpty())
+    }
+
+    @Test
+    fun animeWorld_abyssLinksIgnoreOtherHosts() {
+        val payload = """[{"language":"Hindi","link":"https://ravok.buzz/video/abc"}]"""
+        val encoded = java.util.Base64.getEncoder().encodeToString(payload.toByteArray())
+        assertTrue(StreamEngine.animeAbyssLinks("""<iframe src="player.php?data=$encoded"></iframe>""").isEmpty())
     }
 }

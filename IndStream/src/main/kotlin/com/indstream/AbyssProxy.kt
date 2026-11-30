@@ -63,9 +63,9 @@ object AbyssProxy {
 
     private val client: OkHttpClient by lazy {
         app.baseClient.newBuilder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(40, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -182,7 +182,7 @@ object AbyssProxy {
         val expected = minOf(chunk, (source.size - index * chunk).coerceAtLeast(0L)).toInt()
         if (expected <= 0) return null
         val url = chunkUrl(source, index)
-        repeat(3) {
+        repeat(2) {
             val data = runCatching {
                 val request = Request.Builder().url(url).apply {
                     mediaHeaders().forEach { (key, value) -> header(key, value) }

@@ -259,11 +259,11 @@ object ServerFarm {
         ServerSpec(
             id = "animeworld", name = "AnimeWorld",
             idType = ServerIdType.TMDB,
-            movieUrl = "https://watchanimeworld.one/?s={id}",
-            tvUrl = "https://watchanimeworld.one/?s={id}",
-            referer = "https://watchanimeworld.one/",
+            movieUrl = "https://animesalt.cx/?s={id}",
+            tvUrl = "https://animesalt.cx/?s={id}",
+            referer = "https://animesalt.cx/",
             hasSubtitles = false, timeoutSec = 45,
-            declaredLanguages = setOf("Hindi", "Tamil", "Telugu", "Malayalam", "Bengali"),
+            declaredLanguages = setOf("Hindi", "Tamil", "Telugu", "Malayalam", "Bengali", "English", "Japanese"),
             animeOnly = true,
         ),
         ServerSpec(
