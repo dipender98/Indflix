@@ -732,6 +732,15 @@ object StreamEngine {
 
 
 
+        return resolveDefaultFallback(spec, embedUrl, referer, start)
+    }
+
+    internal suspend fun resolveDefaultFallback(
+        spec: ServerSpec,
+        embedUrl: String,
+        referer: String,
+        start: Long,
+    ): List<RawStream> {
         if (spec.isJsonApi) {
             val result = resolveJsonApi(spec, embedUrl, referer)
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, "json api", result.size); return result }
