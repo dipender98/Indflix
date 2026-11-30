@@ -46,6 +46,8 @@ object ResolverRegistry {
         register(MovyResolver)
         register(VidBoltResolver)
         register(GdMirrorResolver)
+        register(BingrResolver)
+        register(VidriftResolver)
     }
 
     fun register(resolver: ProviderResolver) {

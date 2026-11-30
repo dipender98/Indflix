@@ -7,6 +7,7 @@ import com.indstream.resolvers.ResolverRegistry
 import com.indstream.resolvers.ResolveContext
 import com.indstream.resolvers.VidBoltResolver
 import com.indstream.resolvers.GdMirrorResolver
+import com.indstream.resolvers.VidriftResolver
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.network.CloudflareKiller
@@ -845,18 +846,6 @@ object StreamEngine {
             val result = resolveMovies4u(spec, tmdbId, type, season, episode)
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, "movies4u lookup files", result.size); return result }
             Reporting.failServer(spec, "movies4u returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "bingr") {
-            val result = resolveBingr(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "bingr cascade", result.size); return result }
-            Reporting.failServer(spec, "bingr returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "vidrift") {
-            val result = resolveVidrift(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vidrift embed", result.size); return result }
-            Reporting.failServer(spec, "vidrift returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "bollyflix") {
@@ -3187,7 +3176,12 @@ object StreamEngine {
                     async {
                         val custom = when (multimoviesEmbedProvider(embed)) {
                             "vidrift" -> runCatching {
-                                resolveVidrift(spec.copy(recordHealth = false), tmdbId, type, season, episode)
+                                VidriftResolver.resolve(
+                                    ResolveContext(
+                                        spec.copy(recordHealth = false), tmdbId, null, type, season, episode,
+                                        ServerIdType.TMDB, tmdbId.toString(), "", "",
+                                    ),
+                                )
                             }.getOrDefault(emptyList())
                             "vidbolt" -> {
                                 val vidbolt = ServerFarm.allServers.firstOrNull { it.id == "vidbolt" }
@@ -4727,36 +4721,7 @@ object StreamEngine {
         return if (counted > 0) counted + episode else episode
     }
 
-    internal val BINGR_SRVS = listOf("s40", "s70", "s80", "s81", "s62", "s63", "s30", "s60", "s61", "s31", "s3")
 
-    internal data class BingrSource(val url: String, val quality: String, val label: String, val language: String)
-
-    internal fun bingrBody(
-        srv: String, type: String, id: String, title: String, year: String, season: Int, episode: Int,
-    ): Map<String, Any?> {
-        val query = LinkedHashMap<String, Any?>()
-        query["title"] = title
-        query["year"] = year
-        if (type == "tv") { query["season"] = season; query["episode"] = episode }
-        return mapOf("srv" to srv, "t" to (if (type == "tv") "tv" else "movie"), "id" to id, "query" to query)
-    }
-
-    internal fun bingrSources(jsonText: String): List<BingrSource> {
-        val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: return emptyList()
-        val arr = root.optJSONArray("sources") ?: return emptyList()
-        val out = ArrayList<BingrSource>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val url = o.optString("url").takeIf { it.startsWith("http") } ?: continue
-            out += BingrSource(
-                url = url,
-                quality = o.optString("quality", ""),
-                label = o.optString("label", ""),
-                language = o.optString("language", ""),
-            )
-        }
-        return out
-    }
 
     internal fun heightHintOf(text: String): Int {
         HEIGHT_HINT.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
@@ -4766,191 +4731,6 @@ object StreamEngine {
             else -> 0
         }
     }
-
-    private suspend fun resolveBingr(
-        spec: ServerSpec, tmdbId: Int, type: String, season: Int, episode: Int,
-    ): List<RawStream> {
-        val origin = "https://bingr.one"
-        val page = if (type == "tv") "$origin/watch/tv/$tmdbId/$season/$episode"
-        else "$origin/watch/movie/$tmdbId"
-        val html = withTimeoutOrNull(12_000L) {
-            catching { app.get(page, timeout = 12, headers = okHeaders("$origin/")).text }.getOrNull()
-        } ?: run { Log.w("Bingr", "watch page no response"); return emptyList() }
-        val urls = bingrStreams(html)
-        if (urls.isEmpty()) {
-            Log.w("Bingr", "no stream in watch page for $type/$tmdbId")
-            return emptyList()
-        }
-        val out = ArrayList<RawStream>(urls.size)
-        for (url in urls.take(3)) {
-            val masterText = fetchText(url, "$origin/", timeoutSec = 6)
-            val master = ManifestKit.parseMaster(masterText, url)
-            val height = master?.let { ManifestKit.bestHeight(it.variants) } ?: 0
-            if (height in 1..719) continue
-            out += RawStream(
-                serverId = spec.id, serverName = spec.name,
-                url = url,
-                isM3u8 = true,
-                referer = "$origin/",
-                qualityHint = height,
-                audioLabel = master?.let { ManifestKit.audioLanguageLabel(it) }.orEmpty(),
-                inlineManifest = masterText?.takeIf { master != null },
-                extraHeaders = mapOf("User-Agent" to HttpKit.userAgent, "Referer" to "$origin/"),
-                subtitles = master?.let { SubtitleKit.fromMaster(it, url) }.orEmpty(),
-            )
-        }
-        Log.d("Bingr", "parsed ${out.size} streams for $type/$tmdbId")
-        return out
-    }
-
-    private val BINGR_WATCH_M3U8 = Regex("""https?://[^"'\\s<>\\\\]+master\\.m3u8[^"'\\s<>\\\\]*""", RegexOption.IGNORE_CASE)
-
-    internal fun bingrStreams(html: String): List<String> {
-        if (html.isBlank()) return emptyList()
-        val text = html.replace("\\/", "/")
-            .replace("\\u0026", "&")
-            .replace("\\u003d", "=")
-            .replace("\\u003f", "?")
-            .replace("&amp;", "&")
-            .replace("\\", "")
-        return BINGR_WATCH_M3U8.findAll(text)
-            .map { it.value.trim().trimEnd('\\') }
-            .filter { it.startsWith("http") }
-            .distinct()
-            .toList()
-    }
-
-
-    private suspend fun resolveVidrift(
-        spec: ServerSpec, tmdbId: Int, type: String, season: Int, episode: Int,
-    ): List<RawStream> {
-        if (type != "movie" && (season <= 0 || episode <= 0)) return emptyList()
-        val base = "https://embed.vidrift.net"
-        val page = if (type == "movie") "$base/embed/movie/$tmdbId"
-        else "$base/embed/tv/$tmdbId/$season/$episode"
-
-        // Requests are refused when a user agent is sent; clear it.
-        val pageHeaders = mapOf("Accept" to "*/*", "User-Agent" to "")
-        val html = withTimeoutOrNull(12_000L) {
-            catching { app.get(page, timeout = 12, headers = pageHeaders).text }.getOrNull()
-        } ?: run { Log.w("Vidrift", "embed no response"); return emptyList() }
-
-        val mi = html.indexOf("var embedMeta")
-        val brace = if (mi >= 0) html.indexOf('{', mi) else -1
-        val json = if (brace >= 0) extractBalancedJson(html, brace) else null
-        val meta = json?.let { catching { org.json.JSONObject(it) }.getOrNull() }
-
-        val token = meta?.optString("playbackToken").orEmpty()
-        val parent = meta?.optString("parent").orEmpty()
-        val out = ArrayList<RawStream>()
-
-        fun add(uRaw: String, name: String, maxH: Int) {
-            if (maxH > 0 && maxH < 720) return
-            val u = uRaw.trim()
-            if (u.isBlank()) return
-            if (!u.contains(".m3u8", true) && !u.contains(".mp4", true)) return
-            val abs = if (u.startsWith("http", true)) u else base + u
-            val label = vidriftLabel(name).ifBlank { LinkNaming.languageLabel(name) }
-            out += RawStream(
-                serverId = spec.id, serverName = spec.name,
-                url = abs, isM3u8 = abs.contains(".m3u8", true),
-                referer = "$base/", qualityHint = maxH, audioLabel = label,
-                extraHeaders = mapOf("Referer" to "$base/"),
-            )
-        }
-
-        // Source API first: its streams may sit on an open CDN.
-        if (token.isNotBlank()) {
-            val sourcePath = if (type == "movie") "movie/$tmdbId" else "tv/$tmdbId/$season/$episode"
-            val apiHeaders = mapOf("Accept" to "application/json", "User-Agent" to "")
-            for (provider in listOf("titan", "atlas", "lyra", "orion")) {
-                if (out.isNotEmpty()) break
-                val url = "$base/api/source/$sourcePath?token=${java.net.URLEncoder.encode(token, "UTF-8")}" +
-                    "&provider=$provider&parent=${java.net.URLEncoder.encode(parent, "UTF-8")}"
-                val resp = withTimeoutOrNull(12_000L) {
-                    catching { app.get(url, timeout = 12, headers = apiHeaders).text }.getOrNull()
-                }
-                val jo = resp?.let { catching { org.json.JSONObject(it) }.getOrNull() }
-                val streamsArr = jo?.optJSONArray("streams") ?: continue
-                for (i in 0 until streamsArr.length()) {
-                    val o = streamsArr.optJSONObject(i) ?: continue
-                    val u = o.optString("url").ifBlank { o.optString("proxyUrl") }
-                    val rungs = o.optJSONArray("rungs")
-                    var maxH = 0
-                    if (rungs != null) for (j in 0 until rungs.length()) {
-                        val r = rungs.optJSONObject(j) ?: continue
-                        maxH = maxOf(maxH, r.optInt("height"))
-                    }
-                    add(u, o.optString("name"), maxH)
-                }
-            }
-        }
-
-        // Prefer external-CDN sources over refused host paths.
-        if (out.isNotEmpty()) {
-            val external = out.filter { !it.url.contains(".vidrift.net", true) }
-            if (external.isNotEmpty()) {
-                out.clear()
-                out.addAll(external)
-            } else {
-                out.removeAll { it.qualityHint <= 0 }
-            }
-        }
-
-        // Fallback: streams baked into the page.
-        if (out.isEmpty()) {
-            for ((rel, label, height) in vidriftStreams(html)) {
-                add(rel, label, height)
-            }
-        }
-
-        // Last-resort single-stream fallback.
-        if (out.isEmpty()) {
-            val evion = meta?.optString("evionUrl").orEmpty()
-            if (evion.isNotBlank() && evion.contains(".m3u8", true)) {
-                add(evion, "", 0)
-            }
-        }
-
-        Log.d("Vidrift", "parsed ${out.size} streams for $type/$tmdbId")
-        return out
-    }
-
-    internal fun vidriftStreams(html: String): List<Triple<String, String, Int>> {
-        val mi = html.indexOf("var embedMeta")
-        val brace = if (mi >= 0) html.indexOf('{', mi) else -1
-        val json = if (brace >= 0) extractBalancedJson(html, brace) else null
-        val meta = json?.let { catching { org.json.JSONObject(it) }.getOrNull() } ?: return emptyList()
-        val out = ArrayList<Triple<String, String, Int>>()
-        meta.optJSONArray("orionStreams")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val u = o.optString("url").takeIf { it.isNotBlank() } ?: continue
-                if (!u.contains(".m3u8", true) && !u.contains(".mp4", true)) continue
-                val rungs = o.optJSONArray("rungs")
-                var maxH = 0
-                if (rungs != null) for (j in 0 until rungs.length()) {
-                    val r = rungs.optJSONObject(j) ?: continue
-                    maxH = maxOf(maxH, r.optInt("height"))
-                }
-                out += Triple(u, vidriftLabel(o.optString("name")), maxH)
-            }
-        }
-        if (out.isEmpty()) {
-            meta.optString("evionUrl").takeIf { it.isNotBlank() && it.contains(".m3u8", true) }?.let { out += Triple(it, "", 0) }
-        }
-        return out
-    }
-
-    private fun vidriftLabel(name: String): String {
-        val tok = name.split(Regex("[^A-Za-z]+")).lastOrNull { it.isNotBlank() } ?: return ""
-        return when (tok.lowercase()) {
-            "hindi", "tamil", "telugu", "english", "kannada", "malayalam", "bengali", "marathi", "punjabi", "original" ->
-                tok.replaceFirstChar { it.uppercase() }
-            else -> ""
-        }
-    }
-
 
     private fun validMediaUrl(value: String): Boolean {
         val uri = runCatching { java.net.URI(value.trim()) }.getOrNull() ?: return false

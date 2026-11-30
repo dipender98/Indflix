@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.resolvers.BingrResolver
+
 import com.indstream.withJsonSubtitles
 
 
@@ -27,14 +29,14 @@ class BingrTest {
 
     @Test
     fun bingr_servers_includeIndian() {
-        assertTrue(StreamEngine.BINGR_SRVS.contains("s62"), "IN-flagged srv must be cascaded")
-        assertTrue(StreamEngine.BINGR_SRVS.contains("s40"), "s40 drives the aphelion-tv TV path")
-        assertTrue(StreamEngine.BINGR_SRVS.isNotEmpty())
+        assertTrue(BingrResolver.BINGR_SRVS.contains("s62"), "IN-flagged srv must be cascaded")
+        assertTrue(BingrResolver.BINGR_SRVS.contains("s40"), "s40 drives the aphelion-tv TV path")
+        assertTrue(BingrResolver.BINGR_SRVS.isNotEmpty())
     }
 
     @Test
     fun bingrBody_movieYears_nestedQuery() {
-        val body = StreamEngine.bingrBody("s40", "movie", "27205", "Inception", "2010", 1, 1)
+        val body = BingrResolver.bingrBody("s40", "movie", "27205", "Inception", "2010", 1, 1)
         assertEquals("s40", body["srv"])
         assertEquals("movie", body["t"])
         assertEquals("27205", body["id"])
@@ -47,7 +49,7 @@ class BingrTest {
 
     @Test
     fun bingrBody_tv_putsSeasonEpisodeInsideQuery() {
-        val body = StreamEngine.bingrBody("s62", "tv", "1399", "Game of Thrones", "2011", 3, 7)
+        val body = BingrResolver.bingrBody("s62", "tv", "1399", "Game of Thrones", "2011", 3, 7)
         assertEquals("tv", body["t"])
         @Suppress("UNCHECKED_CAST")
         val query = body["query"] as Map<String, Any?>
@@ -65,13 +67,13 @@ class BingrTest {
                 {"url":"https://cdn.example/2160.mp4","label":"4K"}
             ]}
         """.trimIndent()
-        val src = StreamEngine.bingrSources(json)
+        val src = BingrResolver.bingrSources(json)
         assertEquals(2, src.size)
         assertEquals("https://cdn.example/master.m3u8", src[0].url)
         assertEquals("Hindi", src[0].language)
         assertEquals("4K", src[1].label)
-        assertTrue(StreamEngine.bingrSources("{\"error\":\"x\"}").isEmpty())
-        assertTrue(StreamEngine.bingrSources("not json").isEmpty())
+        assertTrue(BingrResolver.bingrSources("{\"error\":\"x\"}").isEmpty())
+        assertTrue(BingrResolver.bingrSources("not json").isEmpty())
     }
 
     @Test
