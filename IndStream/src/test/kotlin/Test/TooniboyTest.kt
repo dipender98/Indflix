@@ -2,6 +2,9 @@ package Test
 
 import com.indstream.ServerFarm
 import com.indstream.Tooniboy
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -91,6 +94,48 @@ class TooniboyTest {
             <iframe src="about:blank"></iframe>
         """.trimIndent()
         assertEquals(listOf("https://vidmoly.net/embed-b.html"), Tooniboy.parseEmbeds(html))
+    }
+
+    @Test
+    fun rejectsNonMediaSegmentBodies() {
+        assertFalse(Tooniboy.segmentHeadLooksPlayable(ByteArray(0)))
+        assertFalse(Tooniboy.segmentHeadLooksPlayable("\u0000\u0000".toByteArray()))
+        assertFalse(Tooniboy.segmentHeadLooksPlayable("#EXTM3U\n#EXT-X-VERSION:6".toByteArray()))
+        assertFalse(Tooniboy.segmentHeadLooksPlayable("<html><body>blocked</body></html>".toByteArray()))
+        assertFalse(Tooniboy.segmentHeadLooksPlayable("""{"error":"denied"}""".toByteArray()))
+        assertFalse(Tooniboy.segmentHeadLooksPlayable("[]".toByteArray()))
+    }
+
+    @Test
+    fun acceptsTransportAndFragmentedMp4Segments() {
+        assertTrue(Tooniboy.segmentHeadLooksPlayable(byteArrayOf(0x47, 0x40, 0x00, 0x10)))
+        assertTrue(Tooniboy.segmentHeadLooksPlayable("\u0000\u0000\u0000\u0018ftypisom".toByteArray()))
+        assertTrue(Tooniboy.segmentHeadLooksPlayable(byteArrayOf(0x1A, 0x45.toByte(), 0xDF.toByte(), 0xA3.toByte())))
+    }
+
+    @Test
+    fun segmentProbeRequiresActualMediaBytes() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        fun route(path: String, body: ByteArray) {
+            server.createContext(path) { exchange ->
+                exchange.responseHeaders.add("Content-Type", "text/css")
+                exchange.sendResponseHeaders(200, if (body.isEmpty()) -1L else body.size.toLong())
+                if (body.isNotEmpty()) exchange.responseBody.use { it.write(body) }
+                exchange.close()
+            }
+        }
+        route("/empty", ByteArray(0))
+        route("/playlist", "#EXTM3U\n#EXTINF:10,\nsegment.ts".toByteArray())
+        route("/media", byteArrayOf(0x47, 0x40, 0x00, 0x10, 0x00, 0x00))
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            assertFalse(Tooniboy.probeSegment("$base/empty", emptyMap()))
+            assertFalse(Tooniboy.probeSegment("$base/playlist", emptyMap()))
+            assertTrue(Tooniboy.probeSegment("$base/media", emptyMap()))
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

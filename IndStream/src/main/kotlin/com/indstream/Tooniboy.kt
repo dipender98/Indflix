@@ -394,7 +394,7 @@ object Tooniboy {
         return Probe("", LinkNaming.qualityHeight(url, ""), "")
     }
 
-    private suspend fun probeSegment(url: String, headers: Map<String, String>): Boolean =
+    internal suspend fun probeSegment(url: String, headers: Map<String, String>): Boolean =
         probeSegmentOnce(url, headers) || probeSegmentOnce(url, withoutPlaybackHeaders(headers))
 
     private suspend fun probeSegmentOnce(url: String, headers: Map<String, String>): Boolean {
@@ -403,15 +403,32 @@ object Tooniboy {
                 app.get(
                     url,
                     timeout = 4,
-                    headers = headers + mapOf("Range" to "bytes=0-1023", "Accept-Encoding" to "identity"),
+                    headers = headers + mapOf("Range" to "bytes=0-2047", "Accept-Encoding" to "identity"),
                 )
             }.getOrNull()
         } ?: return false
+        if (response.code !in 200..299) return false
         val type = response.headers["Content-Type"].orEmpty().lowercase()
-        return response.code in 200..299 &&
-            !type.startsWith("image/") &&
-            !type.contains("text/html") &&
-            !type.contains("json")
+        if (type.startsWith("image/") || type.contains("text/html") || type.contains("json")) return false
+        val head = withTimeoutOrNull(4_000L) {
+            runCatching {
+                response.body.byteStream().use { input ->
+                    val buffer = ByteArray(2048)
+                    val read = input.read(buffer)
+                    if (read <= 0) ByteArray(0) else buffer.copyOf(read)
+                }
+            }.getOrNull()
+        } ?: return false
+        return segmentHeadLooksPlayable(head)
+    }
+
+    internal fun segmentHeadLooksPlayable(head: ByteArray): Boolean {
+        if (head.isEmpty()) return false
+        val text = String(head, Charsets.ISO_8859_1)
+            .trimStart('\uFEFF', '\u0000', ' ', '\r', '\n', '\t')
+        if (text.isEmpty()) return false
+        return !text.startsWith("#EXTM3U") && !text.startsWith("<") &&
+            !text.startsWith("{") && !text.startsWith("[")
     }
 
     private suspend fun fetchPage(url: String, headers: Map<String, String> = htmlHeaders(REFERER)): Page? =
