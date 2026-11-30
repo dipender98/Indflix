@@ -19,7 +19,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-631047a1433eab2b2f8e37f1093581ab05f71caae3b1bbb16ad2e7fd14cfd251"
+        "fileHash": "sha256-39e4e838e6e94d10c6a5beae404f35242037b97546e51c9ef34c610f24f4bd46"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Multimovies.cs3",
@@ -43,7 +43,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Multimovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-c24390fdbbd2d24a4b89256050c8f9745c772af0c79c96ce85b39648550eef69"
+        "fileHash": "sha256-a2aaedaef9134f9fed108eb8bf57a5b67d57c722946b2e6ff0f6a24097d3206f"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Vegamovies.cs3",
@@ -64,6 +64,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-3e25d93367441904c60c3fb7ed4e361dc0d84870ac2a8343a237786a7ca49483"
+        "fileHash": "sha256-b37edefffc88e75357d566f77145bace66b720a52ebf781b5fd30410346ba386"
     }
 ]
