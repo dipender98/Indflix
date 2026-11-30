@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.resolvers.VidlyResolver
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.StreamEngine
@@ -37,8 +39,8 @@ class VidlyTest {
                 "https://img.example/media/a/index.m3u8?api_key=x",
                 "https://img.example/media/b/master.m3u8",
             ),
-            StreamEngine.vidlyStreams(html),
+            VidlyResolver.vidlyStreams(html),
         )
-        assertTrue(StreamEngine.vidlyStreams("<html>no stream</html>").isEmpty())
+        assertTrue(VidlyResolver.vidlyStreams("<html>no stream</html>").isEmpty())
     }
 }

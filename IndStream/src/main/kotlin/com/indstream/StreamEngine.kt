@@ -3,6 +3,8 @@ package com.indstream
 
 import android.util.Log
 import com.indstream.kit.Reporting
+import com.indstream.resolvers.ResolverRegistry
+import com.indstream.resolvers.ResolveContext
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.network.CloudflareKiller
@@ -733,6 +735,20 @@ object StreamEngine {
             return emptyList()
         }
 
+        val resolver = ResolverRegistry[spec.id]
+        if (resolver != null) {
+            if (resolver.needsEpisodeGuard && type != "movie" && (season <= 0 || episode <= 0)) {
+                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
+                return emptyList()
+            }
+            val result = resolver.resolve(
+                ResolveContext(spec, tmdbId, imdbId, type, season, episode, keyType, id, embedUrl, referer),
+            )
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, resolver.stageLabel, result.size); return result }
+            Reporting.failServer(spec, resolver.missMessage, isCleanMiss = resolver.missIsClean)
+            return emptyList()
+        }
+
         if (spec.id == "multinime") {
             val result = MultiNime.resolve(tmdbId, type, season, episode, spec.name)
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, "multinime flixcloud", result.size); return result }
@@ -770,17 +786,6 @@ object StreamEngine {
             val result = resolveGdMirror(spec, tmdbId, imdbId, type, season, episode)
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, "gd mirror", result.size); return result }
             Reporting.failServer(spec, "gd mirror returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-
-        if (spec.id == "vidly") {
-            if (type != "movie" && (season <= 0 || episode <= 0)) {
-                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
-                return emptyList()
-            }
-            val result = resolveVidly(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vidly embed", result.size); return result }
-            Reporting.failServer(spec, "vidly returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -5750,57 +5755,6 @@ object StreamEngine {
                 probeMs = probe.ms,
             )
         }
-    }
-
-    private suspend fun resolveVidly(
-        spec: ServerSpec, tmdbId: Int, type: String, season: Int, episode: Int,
-    ): List<RawStream> {
-        val origin = "https://vidly.pro"
-        val page = if (type == "movie") ServerFarm.buildMovieUrl(spec, tmdbId.toString())
-        else ServerFarm.buildTvUrl(spec, tmdbId.toString(), season, episode)
-        val html = withTimeoutOrNull(12_000L) {
-            catching { app.get(page, timeout = 12, headers = okHeaders("$origin/")).text }.getOrNull()
-        } ?: run { Log.w("Vidly", "embed no response"); return emptyList() }
-        val urls = vidlyStreams(html)
-        if (urls.isEmpty()) {
-            Log.w("Vidly", "no stream in embed for $type/$tmdbId")
-            return emptyList()
-        }
-        val out = ArrayList<RawStream>(urls.size)
-        for (url in urls.take(4)) {
-            val masterText = fetchText(url, "$origin/", timeoutSec = 6)
-            val master = ManifestKit.parseMaster(masterText, url)
-            val height = master?.let { ManifestKit.bestHeight(it.variants) } ?: 0
-            if (height in 1..719) continue
-            out += RawStream(
-                serverId = spec.id, serverName = spec.name,
-                url = url,
-                isM3u8 = true,
-                referer = "$origin/",
-                qualityHint = height,
-                audioLabel = master?.let { ManifestKit.audioLanguageLabel(it) }.orEmpty(),
-                inlineManifest = masterText?.takeIf { master != null },
-                extraHeaders = mapOf("User-Agent" to HttpKit.userAgent, "Referer" to "$origin/"),
-                subtitles = master?.let { SubtitleKit.fromMaster(it, url) }.orEmpty(),
-            )
-        }
-        Log.d("Vidly", "parsed ${out.size} streams for $type/$tmdbId")
-        return out
-    }
-
-    private val VIDLY_M3U8 = Regex("""https?://[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*""", RegexOption.IGNORE_CASE)
-
-    internal fun vidlyStreams(html: String): List<String> {
-        if (html.isBlank()) return emptyList()
-        val text = html.replace("\\/", "/")
-            .replace("\\u0026", "&")
-            .replace("\\u003d", "=")
-            .replace("\\u003f", "?")
-        return VIDLY_M3U8.findAll(text)
-            .map { it.value.trim() }
-            .filter { it.startsWith("http") }
-            .distinct()
-            .toList()
     }
 
     private suspend fun resolveWecollegeSources(
