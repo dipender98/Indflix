@@ -1790,61 +1790,6 @@ object SettingsUi {
             "foryou", TONE_PRIMARY, forYouBody,
         )
 
-        val performanceBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
-            var selected = Settings.workerCount()
-            val choices = listOf(4, 8, 12, 16)
-            val chips = LinkedHashMap<Int, TextView>()
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            choices.forEach { count ->
-                val target = chip("$count workers")
-                chips[count] = target
-                row.addView(target)
-            }
-            add(content, row, 12)
-
-            fun paint() {
-                chips.forEach { (count, target) -> markChip(target, count == selected) }
-                setState("performance", "$selected workers", true)
-            }
-            paint()
-            chips.forEach { (count, target) ->
-                target.setOnClickListener {
-                    if (count == selected) return@setOnClickListener
-                    selected = count
-                    Settings.saveWorkerCount(context, count)
-                    paint()
-                }
-            }
-            add(
-                content,
-                option(
-                    "Streaming / download split",
-                    "Half the workers stream immediately; half work the download hosts in parallel.",
-                ).root,
-                10,
-            )
-
-            scope.state = { Settings.workerCount().toString() }
-            scope.restore = {
-                selected = scope.baseline?.toIntOrNull()?.takeIf { it in choices } ?: 8
-                Settings.saveWorkerCount(context, selected)
-                paint()
-            }
-            scope.reset = {
-                selected = 8
-                Settings.saveWorkerCount(context, 8)
-                paint()
-            }
-        }
-        sections += SectionSpec(
-            "performance", "Performance",
-            "Streaming worker count",
-            "provider", TONE_PRIMARY, performanceBody,
-        )
-
         val serversBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
             val allServers = ServerFarm.allServers
             var enabledCount = allServers.count { Settings.serverEnabled(it.id) }

@@ -22,6 +22,8 @@ import org.jsoup.Jsoup
 
 object StreamEngine {
 
+    private const val STREAMING_WORKERS = 4
+    private const val DOWNLOAD_WORKERS = 4
     private const val ANIME_WORKERS = 2
     private const val MAX_UNWRAP = 4
     private const val MAX_FILE_LINKS = 15
@@ -201,12 +203,10 @@ object StreamEngine {
             }
         }
         if (servers.isEmpty()) return
-        val totalWorkers = Settings.workerCount()
-        val streamingWorkers = totalWorkers / 2
         val semaphores = mapOf(
-            ServerTier.STREAMING to Semaphore(streamingWorkers),
-            ServerTier.ANIME to Semaphore(ANIME_WORKERS.coerceAtMost(totalWorkers)),
-            ServerTier.DOWNLOAD to Semaphore(totalWorkers - streamingWorkers),
+            ServerTier.STREAMING to Semaphore(STREAMING_WORKERS),
+            ServerTier.ANIME to Semaphore(ANIME_WORKERS),
+            ServerTier.DOWNLOAD to Semaphore(DOWNLOAD_WORKERS),
         )
         val tierRank = mapOf(
             ServerTier.STREAMING to 0,

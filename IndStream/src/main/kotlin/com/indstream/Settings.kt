@@ -29,7 +29,6 @@ object Settings {
     private const val STREMIO_NUVIO_ADDONS = "stremio_addons"
     private const val STREMIO_NUVIO_OFF_PREFIX = "stremio_off_"
     private const val SHUFFLE_ROWS = "shuffle_rows"
-    private const val WORKER_COUNT = "worker_count"
     private const val M3U_ENABLED = "m3u_enabled"
     private const val M3U_SOURCES = "m3u_sources"
     private const val BETTER_POSTERS = "better_posters"
@@ -601,33 +600,6 @@ object Settings {
             } ?: true
         }
         return betterPostersCached == true
-    }
-
-    @Volatile
-    private var workerCountCached: Int? = null
-
-    fun workerCount(): Int {
-        if (workerCountCached == null) {
-            val ctx = appContext
-            val raw = ctx?.let {
-                runCatching {
-                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getInt(WORKER_COUNT, 8)
-                }.getOrDefault(8)
-            } ?: 8
-            workerCountCached = raw.takeIf { it in setOf(4, 8, 12, 16) } ?: 8
-        }
-        return workerCountCached ?: 8
-    }
-
-    fun saveWorkerCount(context: Context, count: Int) {
-        val clean = count.takeIf { it in setOf(4, 8, 12, 16) } ?: 8
-        runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putInt(WORKER_COUNT, clean).apply()
-        }
-        workerCountCached = clean
-        appContext = context.applicationContext
     }
 
     fun saveBetterPostersEnabled(context: Context, on: Boolean) {
