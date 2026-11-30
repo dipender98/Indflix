@@ -2,6 +2,7 @@ package com.indstream
 
 
 import android.util.Log
+import com.indstream.kit.Reporting
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.network.CloudflareKiller
@@ -774,12 +775,12 @@ object StreamEngine {
             }
             val addonId = imdbId?.trim()?.takeIf { it.startsWith("tt") }
             if (addonId == null) {
-                failServer(spec, "IMDB id unavailable for addon lookup (soft miss, no breaker trip)", isCleanMiss = true)
+                Reporting.failServer(spec, "IMDB id unavailable for addon lookup (soft miss, no breaker trip)", isCleanMiss = true)
                 return emptyList()
             }
             val result = StremioNuvioAddons.resolve(addonId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "addon manifests", result.size); return result }
-            failServer(spec, "addons returned no playable streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "addon manifests", result.size); return result }
+            Reporting.failServer(spec, "addons returned no playable streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -788,14 +789,14 @@ object StreamEngine {
         val referer = spec.referer ?: embedUrl.substringBefore("?")
 
         if (spec.animeOnly && !isAnimationTitle(tmdbId, type)) {
-            failServer(spec, "not an animation title (soft miss, no breaker trip)", isCleanMiss = true)
+            Reporting.failServer(spec, "not an animation title (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
         if (spec.id == "multinime") {
             val result = MultiNime.resolve(tmdbId, type, season, episode, spec.name)
-            if (result.isNotEmpty()) { okServer(spec, start, "multinime flixcloud", result.size); return result }
-            failServer(spec, "multinime returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "multinime flixcloud", result.size); return result }
+            Reporting.failServer(spec, "multinime returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -805,8 +806,8 @@ object StreamEngine {
                 return emptyList()
             }
             val result = resolveVidy(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "vidy sources", result.size); return result }
-            failServer(spec, "vidy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vidy sources", result.size); return result }
+            Reporting.failServer(spec, "vidy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -816,8 +817,8 @@ object StreamEngine {
                 return emptyList()
             }
             val result = resolveVidbolt(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "vidbolt api", result.size); return result }
-            failServer(spec, "vidbolt returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vidbolt api", result.size); return result }
+            Reporting.failServer(spec, "vidbolt returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -827,8 +828,8 @@ object StreamEngine {
                 return emptyList()
             }
             val result = resolveGdMirror(spec, tmdbId, imdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "gd mirror", result.size); return result }
-            failServer(spec, "gd mirror returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "gd mirror", result.size); return result }
+            Reporting.failServer(spec, "gd mirror returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -838,8 +839,8 @@ object StreamEngine {
                 return emptyList()
             }
             val result = resolveVidly(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "vidly embed", result.size); return result }
-            failServer(spec, "vidly returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vidly embed", result.size); return result }
+            Reporting.failServer(spec, "vidly returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
@@ -849,22 +850,22 @@ object StreamEngine {
                 return emptyList()
             }
             val result = resolveVidlink(spec, id, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "vidlink api", result.size); return result }
-            failServer(spec, "vidlink returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vidlink api", result.size); return result }
+            Reporting.failServer(spec, "vidlink returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "netnaija") {
             val result = NetNaija.resolve(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "netnaija api", result.size); return result }
-            failServer(spec, "netnaija returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "netnaija api", result.size); return result }
+            Reporting.failServer(spec, "netnaija returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "toonix") {
             val title = TmdbService.fetchMeta(tmdbId, type)?.name
                 ?: throw CleanMissException("no title for tmdb=$tmdbId (title-keyed API)")
             val result = Toonix.resolve(spec, title, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "toonix payload", result.size); return result }
-            failServer(spec, "toonix returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "toonix payload", result.size); return result }
+            Reporting.failServer(spec, "toonix returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "tooniboy") {
@@ -873,123 +874,123 @@ object StreamEngine {
                 return emptyList()
             }
             val result = Tooniboy.resolve(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "tooniboy mirrors hls", result.size); return result }
-            failServer(spec, "tooniboy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "tooniboy mirrors hls", result.size); return result }
+            Reporting.failServer(spec, "tooniboy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "moviebox") {
             val result = resolveMovieBox(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "moviebox", result.size); return result }
-            failServer(spec, "moviebox returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "moviebox", result.size); return result }
+            Reporting.failServer(spec, "moviebox returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
         if (spec.id == "videm") {
             val result = resolveVidem(spec, tmdbId, imdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "videm", result.size); return result }
-            failServer(spec, "videm returned no streams")
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "videm", result.size); return result }
+            Reporting.failServer(spec, "videm returned no streams")
             return emptyList()
         }
         if (spec.id == "ezvidapi") {
             val result = resolveEzvidapi(spec, tmdbId, imdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "ezvidapi", result.size); return result }
-            failServer(spec, "ezvidapi returned no streams")
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "ezvidapi", result.size); return result }
+            Reporting.failServer(spec, "ezvidapi returned no streams")
             return emptyList()
         }
         if (spec.id == "8stream") {
             val result = resolve8Stream(spec, imdbId, type)
-            if (result.isNotEmpty()) { okServer(spec, start, "8stream api", result.size); return result }
-            failServer(spec, "8stream returned no streams")
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "8stream api", result.size); return result }
+            Reporting.failServer(spec, "8stream returned no streams")
             return emptyList()
         }
         if (spec.id == "netmirror") {
             val result = resolveNetmirror(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "netmirror api", result.size); return result }
-            failServer(spec, "netmirror returned no streams")
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "netmirror api", result.size); return result }
+            Reporting.failServer(spec, "netmirror returned no streams")
             return emptyList()
         }
         if (spec.id == "vixsrc") {
             val result = resolveVixsrc(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "vixsrc signed hls", result.size); return result }
-            failServer(spec, "vixsrc returned no streams")
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vixsrc signed hls", result.size); return result }
+            Reporting.failServer(spec, "vixsrc returned no streams")
             return emptyList()
         }
         if (spec.id == "4khdhub") {
             val result = resolveHub4k(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "hub file links", result.size); return result }
-            failServer(spec, "hub returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "hub file links", result.size); return result }
+            Reporting.failServer(spec, "hub returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "fsl") {
             val result = resolveFsl(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "fast file links", result.size); return result }
-            failServer(spec, "fast file family returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "fast file links", result.size); return result }
+            Reporting.failServer(spec, "fast file family returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "hindmoviez") {
             val result = resolveLinkIndex(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "link index files", result.size); return result }
-            failServer(spec, "link index returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "link index files", result.size); return result }
+            Reporting.failServer(spec, "link index returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "hdhub4u") {
             val result = resolveRotatorFiles(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "rotator archive files", result.size); return result }
-            failServer(spec, "rotator archive returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "rotator archive files", result.size); return result }
+            Reporting.failServer(spec, "rotator archive returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "moviesdrive") {
             val result = resolveRecoverFiles(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "recover search files", result.size); return result }
-            failServer(spec, "recover search returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "recover search files", result.size); return result }
+            Reporting.failServer(spec, "recover search returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "7movies") {
             val result = resolveApiDownloads(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "api downloads", result.size); return result }
-            failServer(spec, "api downloads returned no files (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "api downloads", result.size); return result }
+            Reporting.failServer(spec, "api downloads returned no files (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "movies4u") {
             val result = resolveMovies4u(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "movies4u lookup files", result.size); return result }
-            failServer(spec, "movies4u returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "movies4u lookup files", result.size); return result }
+            Reporting.failServer(spec, "movies4u returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "bingr") {
             val result = resolveBingr(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "bingr cascade", result.size); return result }
-            failServer(spec, "bingr returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "bingr cascade", result.size); return result }
+            Reporting.failServer(spec, "bingr returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "vidrift") {
             val result = resolveVidrift(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "vidrift embed", result.size); return result }
-            failServer(spec, "vidrift returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "vidrift embed", result.size); return result }
+            Reporting.failServer(spec, "vidrift returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "movy") {
             val result = resolveMovy(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "movy api", result.size); return result }
-            failServer(spec, "movy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "movy api", result.size); return result }
+            Reporting.failServer(spec, "movy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "bollyflix") {
             val result = resolveBollyflix(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "file index", result.size); return result }
-            failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "file index", result.size); return result }
+            Reporting.failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "multimovies") {
             val result = resolveMultimovies(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "embed index", result.size); return result }
-            failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "embed index", result.size); return result }
+            Reporting.failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "cineverse") {
             val result = resolveCineverse(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "cineverse/modiplay", result.size); return result }
-            failServer(spec, "cineverse returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "cineverse/modiplay", result.size); return result }
+            Reporting.failServer(spec, "cineverse returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "animeworld") {
@@ -998,8 +999,8 @@ object StreamEngine {
                 return emptyList()
             }
             val result = resolveAnimeWorld(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "animeworld multi-audio hls", result.size); return result }
-            failServer(spec, "animeworld returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "animeworld multi-audio hls", result.size); return result }
+            Reporting.failServer(spec, "animeworld returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "hianime") {
@@ -1008,8 +1009,8 @@ object StreamEngine {
                 return emptyList()
             }
             val result = resolveHiAnime(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "hianime player config", result.size); return result }
-            failServer(spec, "hianime returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "hianime player config", result.size); return result }
+            Reporting.failServer(spec, "hianime returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "atlantic") {
@@ -1018,15 +1019,15 @@ object StreamEngine {
                 return emptyList()
             }
             val result = resolveAtlantic(spec, tmdbId, type, season, episode, embedUrl)
-            if (result.isNotEmpty()) { okServer(spec, start, "atlantic hls", result.size); return result }
-            failServer(spec, "atlantic returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "atlantic hls", result.size); return result }
+            Reporting.failServer(spec, "atlantic returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
 
         if (spec.isJsonApi) {
             val result = resolveJsonApi(spec, embedUrl, referer)
-            if (result.isNotEmpty()) { okServer(spec, start, "json api", result.size); return result }
-            failServer(spec, "json api returned no source")
+            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "json api", result.size); return result }
+            Reporting.failServer(spec, "json api returned no source")
             return emptyList()
         }
 
@@ -1035,7 +1036,7 @@ object StreamEngine {
                 app.get(embedUrl, timeout = (spec.timeoutSec - 2).coerceAtLeast(3).toLong(), headers = okHeaders(referer)).text
             }.getOrNull()
         }
-        if (rawText.isNullOrBlank()) { failServer(spec, "embed fetch blank/timeout: $embedUrl"); return emptyList() }
+        if (rawText.isNullOrBlank()) { Reporting.failServer(spec, "embed fetch blank/timeout: $embedUrl"); return emptyList() }
         Log.d("IndStream", "${spec.id}: embed fetched, ${rawText.length}B")
 
         val (unwrapped, unwrappedUrl) = unwrapPages(rawText, embedUrl, spec.timeoutSec)
@@ -1050,7 +1051,7 @@ object StreamEngine {
                 RawStream(spec.id, spec.name, url, url.contains(".m3u8", ignoreCase = true) || dash, referer, h,
                     audioLabel = label, isDash = dash)
             }
-            okServer(spec, start, "direct harvest", result.size)
+            Reporting.okServer(spec, start, "direct harvest", result.size)
             return result
         } else {
             Log.d("IndStream", "${spec.id}: no direct urls in page")
@@ -1078,7 +1079,7 @@ object StreamEngine {
                     ManifestKit.maxQuality(link.quality, h),
                     audioLabel = label, isDash = dash, subtitles = regTracks)
             }
-            okServer(spec, start, "extractor registry", result.size)
+            Reporting.okServer(spec, start, "extractor registry", result.size)
             return result
         } else {
             Log.d("IndStream", "${spec.id}: extractor registry returned no links (outerOk=$regOk unwrapped=$unwrappedUrl)")
@@ -1093,7 +1094,7 @@ object StreamEngine {
                 RawStream(spec.id, spec.name, url, url.contains(".m3u8", ignoreCase = true) || dash, referer, h,
                     audioLabel = label, isDash = dash)
             }
-            okServer(spec, start, "js config harvest", result.size)
+            Reporting.okServer(spec, start, "js config harvest", result.size)
             return result
         } else {
             Log.d("IndStream", "${spec.id}: no js harvest")
@@ -1103,7 +1104,7 @@ object StreamEngine {
         if (videoSrc != null) {
             Log.d("IndStream", "${spec.id}: video tag found: $videoSrc")
             val (label, h) = probeAudioHeight(videoSrc, referer)
-            okServer(spec, start, "video tag", 1)
+            Reporting.okServer(spec, start, "video tag", 1)
             val dash = videoSrc.contains(".mpd", ignoreCase = true)
             return listOf(RawStream(spec.id, spec.name, videoSrc, videoSrc.contains(".m3u8", ignoreCase = true) || dash, referer, h,
                 audioLabel = label, isDash = dash))
@@ -1111,23 +1112,8 @@ object StreamEngine {
             Log.d("IndStream", "${spec.id}: no video tag")
         }
 
-        failServer(spec, "no harvestable stream across full pipeline")
+        Reporting.failServer(spec, "no harvestable stream across full pipeline")
         return emptyList()
-    }
-
-    private fun failServer(spec: ServerSpec, reason: String, isCleanMiss: Boolean = false) {
-        if (isCleanMiss) {
-            Log.i("IndStream", "${spec.id}: clean miss - $reason (no breaker trip)")
-        } else {
-            Log.w("IndStream", "${spec.id}: $reason")
-            if (spec.recordHealth) HealthMonitor.recordFailure(spec.id)
-        }
-    }
-
-    private fun okServer(spec: ServerSpec, start: Long, stage: String, streamCount: Int) {
-        val ms = System.currentTimeMillis() - start
-        Log.d("IndStream", "${spec.id}: OK via $stage, $streamCount streams in ${ms}ms")
-        if (spec.recordHealth) HealthMonitor.recordSuccess(spec.id)
     }
 
     private suspend fun probeAudioHeight(url: String, referer: String?): Pair<String, Int> {
