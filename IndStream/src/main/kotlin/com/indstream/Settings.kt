@@ -30,8 +30,6 @@ object Settings {
     private const val STREMIO_NUVIO_OFF_PREFIX = "stremio_off_"
     private const val SHUFFLE_ROWS = "shuffle_rows"
     private const val WORKER_COUNT = "worker_count"
-    private const val PROVIDER_PRIORITY = "provider_priority"
-    private const val PROVIDER_PRIORITY_ORDER = "provider_priority_order"
     private const val M3U_ENABLED = "m3u_enabled"
     private const val M3U_SOURCES = "m3u_sources"
     private const val BETTER_POSTERS = "better_posters"
@@ -603,83 +601,6 @@ object Settings {
             } ?: true
         }
         return betterPostersCached == true
-    }
-
-    const val PRIORITY_AUTO = "auto"
-    const val PRIORITY_DEFAULT = "moviebox"
-    private const val PRIORITY_LAYOUT = "provider_priority_layout"
-    private const val PRIORITY_LAYOUT_VERSION = 5
-
-    @Volatile
-    private var providerPriorityOrderCached: List<String>? = null
-
-    fun providerPriorityOrder(): List<String> {
-        val valid = ServerFarm.allServers.map { it.id }
-        providerPriorityOrderCached?.let { cached ->
-            return (cached.filter { it in valid } + valid).distinct()
-        }
-        val prefs = appContext?.let {
-            runCatching { it.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }.getOrNull()
-        }
-        val savedOrder = prefs?.getString(PROVIDER_PRIORITY_ORDER, null).orEmpty()
-        val legacy = prefs?.getString(PROVIDER_PRIORITY, null).orEmpty()
-        val parsed = savedOrder.split(',').map { it.trim() }.filter { it in valid }
-        val seed = when {
-            parsed.isNotEmpty() -> parsed
-            legacy in valid -> listOf(legacy)
-            else -> defaultProviderPriorityOrder()
-        }
-        val clean = (seed + valid).distinct().filter { it in valid }
-        val migrated = prefs?.let { migrateProviderPriorityOnce(it, clean) } ?: clean
-        if (appContext != null) providerPriorityOrderCached = migrated
-        return migrated
-    }
-
-    fun defaultProviderPriorityOrder(): List<String> = ServerFarm.allServers.map { it.id }
-
-    internal fun promoteProviderFirst(order: List<String>, id: String): List<String> {
-        if (id !in order) return order
-        return listOf(id) + order.filter { it != id }
-    }
-
-    private fun migrateProviderPriorityOnce(
-        prefs: android.content.SharedPreferences,
-        order: List<String>,
-    ): List<String> {
-        if (prefs.getInt(PRIORITY_LAYOUT, 0) >= PRIORITY_LAYOUT_VERSION) return order
-        val migrated = defaultProviderPriorityOrder()
-        runCatching {
-            prefs.edit()
-                .putString(PROVIDER_PRIORITY_ORDER, migrated.joinToString(","))
-                .putString(PROVIDER_PRIORITY, migrated.firstOrNull() ?: PRIORITY_DEFAULT)
-                .putInt(PRIORITY_LAYOUT, PRIORITY_LAYOUT_VERSION)
-                .apply()
-        }
-        return migrated
-    }
-
-    fun providerPriority(): String = providerPriorityOrder().firstOrNull() ?: PRIORITY_DEFAULT
-
-    fun saveProviderPriorityOrder(context: Context, ids: List<String>) {
-        val valid = ServerFarm.allServers.map { it.id }
-        val clean = (ids.filter { it in valid } + valid).distinct()
-        runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(PROVIDER_PRIORITY_ORDER, clean.joinToString(","))
-                .putString(PROVIDER_PRIORITY, clean.firstOrNull() ?: PRIORITY_DEFAULT)
-                .putInt(PRIORITY_LAYOUT, PRIORITY_LAYOUT_VERSION)
-                .apply()
-        }
-        providerPriorityOrderCached = clean
-        appContext = context.applicationContext
-    }
-
-    fun saveProviderPriority(context: Context, id: String) {
-        val order = providerPriorityOrder().toMutableList()
-        order.remove(id)
-        order.add(0, id)
-        saveProviderPriorityOrder(context, order)
     }
 
     @Volatile

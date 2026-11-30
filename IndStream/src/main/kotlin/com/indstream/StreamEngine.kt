@@ -213,11 +213,8 @@ object StreamEngine {
             ServerTier.ANIME to 1,
             ServerTier.DOWNLOAD to 2,
         )
-        val priorityOrder = Settings.providerPriorityOrder()
-            .withIndex().associate { (index, id) -> id to index }
         val orderedServers = servers.sortedWith(
-            compareBy<ServerSpec> { priorityOrder[it.id] ?: Int.MAX_VALUE }
-                .thenBy { tierRank[it.tier] ?: 3 }
+            compareBy<ServerSpec> { tierRank[it.tier] ?: 3 }
                 .thenBy { speedRank(it.speed) },
         )
         coroutineScope {
