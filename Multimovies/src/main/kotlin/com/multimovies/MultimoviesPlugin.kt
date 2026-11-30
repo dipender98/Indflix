@@ -672,8 +672,15 @@ class MultimoviesProvider : MainAPI() {
             val q = URLEncoder.encode(term, "UTF-8")
             val searchDoc = fetchDoc("$mainUrl/search?q=$q", timeoutSeconds = 8, required = false)
                 ?: continue
-            val candidate = searchDoc.select("article.poster-card").mapNotNull { it.candidateHref() }
-                .minByOrNull { titleDistance(it.second, title) }
+            val wantedYear = year?.take(4)?.toIntOrNull()
+            val candidate = searchDoc.select("article.poster-card").mapNotNull { card ->
+                card.candidateHref()?.let { (href, itemTitle) ->
+                    Triple(href, itemTitle, card.candidateYear())
+                }
+            }.filter { (_, _, candidateYear) ->
+                val cy = candidateYear?.toIntOrNull()
+                wantedYear == null || cy == null || cy in (wantedYear - 1)..(wantedYear + 1)
+            }.minByOrNull { titleDistance(it.second, title) }
                 ?.takeIf { titleDistance(it.second, title) <= 1 }
                 ?: continue
             val detailUrl = liveUrl(candidate.first)
@@ -700,6 +707,11 @@ class MultimoviesProvider : MainAPI() {
         }
         return null
     }
+
+    private fun Element.candidateYear(): String? =
+        selectFirst("p.poster-meta")?.text()?.let { Regex("""\d{4}""").find(it)?.value }
+            ?: selectFirst("span.date, .year, .extra span")?.text()
+                ?.let { Regex("""\d{4}""").find(it)?.value }
 
     private fun Element.candidateHref(): Pair<String, String>? {
         val a = selectFirst("a.poster-art[href], div.poster-caption a[href], a[href], div.data a h2, div.poster a")
@@ -1281,19 +1293,21 @@ class MultimoviesProvider : MainAPI() {
 
         if (meta != null) {
             LinkCache.get(meta.imdbId, meta.season, meta.episode)?.let { cached ->
-                if (cached.isNotEmpty()) {
-                    cached.forEach { runCatching { callback(it) } }
+                val usable = cached.filterNot { MultiSourcePuller.knownImageHls(it.url) }
+                if (usable.isNotEmpty()) {
+                    usable.forEach { runCatching { callback(it) } }
                     return@withDomainRetry true
                 }
             }
         }
 
         FastStartCache.get(data)?.let { cached ->
-            if (cached.isNotEmpty()) {
-                cached.forEach { runCatching { callback(it) } }
+            val usable = cached.filterNot { MultiSourcePuller.knownImageHls(it.url) }
+            if (usable.isNotEmpty()) {
+                usable.forEach { runCatching { callback(it) } }
                 val farm = liveFarms[data]
                 if (farm != null && farm.isActive) {
-                    val pushed = HashSet<String>().apply { cached.forEach { add(it.url) } }
+                    val pushed = HashSet<String>().apply { usable.forEach { add(it.url) } }
                     val extra = tailLiveFarm(data, farm, pushed, callback)
                     android.util.Log.i("Multimovies", "loadLinks: replay ${cached.size} + live tail " +
                         "$extra links (first-tap farm still resolving)")
@@ -1407,6 +1421,8 @@ class MultimoviesProvider : MainAPI() {
                         headers = srcHeaders,
                         tmdbId = meta?.tmdbId,
                         imdbId = meta?.imdbId,
+                        season = meta?.season,
+                        episode = meta?.episode,
                     )
                     pullSource(src, labelCounter, data, emitted, emittedUrls, found, noopSubtitle, callback,
                         firstLink = firstLink, cacheKey = data)
@@ -1422,8 +1438,8 @@ class MultimoviesProvider : MainAPI() {
             withTimeoutOrNull(FAST_START_MAX_MS) { firstLink.await() } != null
         if (!firstStream) {
             if (awaited != null && awaited.isNotEmpty()) EmbedPrefetchCache.invalidate(data)
-            val bg = FastStartCache.get(data)
-            if (bg != null && bg.isNotEmpty()) {
+            val bg = FastStartCache.get(data)?.filterNot { MultiSourcePuller.knownImageHls(it.url) }
+            if (!bg.isNullOrEmpty()) {
                 bg.forEach { runCatching { callback(it) } }
                 return@withDomainRetry true
             }
@@ -1486,6 +1502,7 @@ class MultimoviesProvider : MainAPI() {
 
         suspend fun emitOne(l: ExtractorLink, fast: Boolean = false) {
             if (!passesFloor(l)) return
+            if (MultiSourcePuller.knownImageHls(l.url)) return
             if (!emittedUrls.add(l.url ?: return)) return
             val dis = disambiguate(MultiSourcePuller.enrichLabel(
                 l,
@@ -1715,7 +1732,7 @@ object MultiSourcePuller {
         for (r in STREAM_URL_REGEXES) {
             r.findAll(normalized).firstOrNull()?.groupValues?.get(0)?.let { raw ->
                 val cleaned = raw.trim('"', '\'')
-                if (cleaned.isNotBlank()) return cleaned
+                if (cleaned.isNotBlank() && validMediaUrl(cleaned)) return cleaned
             }
         }
         return null
@@ -1737,7 +1754,7 @@ object MultiSourcePuller {
         val src = Jsoup.parse(text).selectFirst("video[src], video source[src], source[src]")
             ?.attr("src")?.trim() ?: return null
         if (src.isBlank()) return null
-        return resolveRelative(baseUrl, src).takeIf { it.startsWith("http") }
+        return resolveRelative(baseUrl, src).takeIf { it.startsWith("http") && validMediaUrl(it) }
     }
 
     internal fun extractFromJsConfig(text: String): String? {
@@ -1945,8 +1962,11 @@ object MultiSourcePuller {
         out.putAll(sharedHeaders)
         out.putAll(extra)
         if (!referer.isNullOrBlank()) out["Referer"] = referer
+        val ref = referer?.takeIf { it.isNotBlank() } ?: "${MultimoviesDomainResolver.currentDomain()}/"
+        if (!out.keys.any { it.equals("Origin", true) }) {
+            originOf(ref)?.let { out["Origin"] = it }
+        }
         if (isCineverseHost(url) || url.contains("serve_m3u8", ignoreCase = true)) {
-            val ref = referer?.takeIf { it.isNotBlank() } ?: "${MultimoviesDomainResolver.currentDomain()}/"
             out["Referer"] = ref
             val origin = ref.substringBefore("/seasons/")
                 .substringBefore("/movies/")
@@ -1962,6 +1982,29 @@ object MultiSourcePuller {
         if (path.startsWith("http", ignoreCase = true)) return path
         val schemeHost = Regex("""^https?://[^/]+""").find(baseUrl)?.value ?: return path
         return if (path.startsWith("/")) "$schemeHost$path" else "$schemeHost/$path"
+    }
+
+    internal fun originOf(value: String?): String? {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: return null
+        val host = uri.host?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return if (uri.port > 0) "$scheme://$host:${uri.port}" else "$scheme://$host"
+    }
+
+    internal fun validMediaUrl(value: String?): Boolean {
+        val uri = runCatching { java.net.URI(value?.trim()) }.getOrNull() ?: return false
+        if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
+        val host = uri.host?.trim()?.trim('.') ?: return false
+        return host.isNotEmpty() && host.contains('.')
+    }
+
+    internal fun knownImageHls(value: String?): Boolean {
+        val u = value?.lowercase().orEmpty()
+        return u.contains("proxy.vidbolt.xyz") ||
+            u.contains("hanerix.com") ||
+            u.contains("morencius.com") ||
+            u.contains("dailytechdiscovery.cyou") ||
+            (u.contains("hscow.com") && (u.contains("/myhls/") || u.contains("/hls_mps/")))
     }
 
     suspend fun unwrapEmbed(
@@ -2056,12 +2099,15 @@ object MultiSourcePuller {
             for (g in GdMirrorExtractor.extract(src.url)) {
                 val label = g.name.ifBlank { "GDMirror" }
                 val refererHeader = g.referer ?: src.referer ?: src.url
-                val headers = src.headers + ("Referer" to refererHeader)
+                val headers = src.headers + mapOf(
+                    "Referer" to refererHeader,
+                    "Origin" to (MultiSourcePuller.originOf(refererHeader) ?: ""),
+                ).filterValues { it.isNotBlank() }
                 out += newExtractorLink(
                     source = label,
                     name = label,
                     url = g.url,
-                    type = ExtractorLinkType.M3U8,
+                    type = linkTypeFor(g.url),
                 ) {
                     referer = refererHeader
                     quality = getQualityFromName(g.fileName.ifEmpty { g.url })
@@ -2133,7 +2179,7 @@ object MultiSourcePuller {
                     source = s.name,
                     name = s.name,
                     url = s.url,
-                    type = ExtractorLinkType.M3U8,
+                    type = linkTypeFor(s.url),
                 ) {
                     referer = refererHeader
                     quality = getQualityFromName(s.url)
@@ -2152,6 +2198,30 @@ object MultiSourcePuller {
             return extractSource(src.copy(url = resolved, referer = src.url), onSubtitle)
         }
 
+        if (hostOf(src.url).contains("vidrift.net")) {
+            val tmdb = src.tmdbId?.takeIf { it.matches(Regex("""\d{2,10}""")) }
+                ?: extractTmdbIdFromServerUrl(src.url)
+                ?: src.imdbId?.let { tmdbForImdb(it) }
+                ?: return emptyList()
+            val out = mutableListOf<ExtractorLink>()
+            for (u in VidriftExtractor.extract(tmdb, if (src.season != null) "tv" else "movie", src.season, src.episode)) {
+                val refererHeader = src.referer ?: src.url
+                out += newExtractorLink(
+                    source = src.name,
+                    name = src.name,
+                    url = u,
+                    type = linkTypeFor(u),
+                ) {
+                    referer = refererHeader
+                    quality = getQualityFromName(u)
+                    this.headers = src.headers + ("Referer" to refererHeader)
+                    extractorData = null
+                    audioTracks = emptyList()
+                }
+            }
+            return out
+        }
+
         if (hostOf(src.url).contains("vidout.pages.dev")) {
             val tv = src.season != null
             val tmdb = src.tmdbId?.takeIf { it.matches(Regex("""\d{2,10}""")) }
@@ -2165,7 +2235,7 @@ object MultiSourcePuller {
                     source = src.name,
                     name = src.name,
                     url = u,
-                    type = linkTypeFor(u, m3u8Hint = true),
+                    type = linkTypeFor(u),
                 ) {
                     referer = refererHeader
                     quality = getQualityFromName(u)
@@ -2234,8 +2304,11 @@ object MultiSourcePuller {
     }
 
     private fun linkTypeFor(url: String, m3u8Hint: Boolean = false): ExtractorLinkType = when {
-        m3u8Hint || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+        url.contains(".mp4", ignoreCase = true) ||
+            url.contains(".webm", ignoreCase = true) ||
+            url.contains(".mkv", ignoreCase = true) -> ExtractorLinkType.VIDEO
         url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+        m3u8Hint || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
         else -> ExtractorLinkType.VIDEO
     }
 

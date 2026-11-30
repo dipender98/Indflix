@@ -4,6 +4,7 @@ package com.indstream
 import android.util.Log
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,6 +14,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -20,7 +22,7 @@ import org.jsoup.Jsoup
 
 object StreamEngine {
 
-    private const val MAX_CONCURRENT = 32
+    private const val ANIME_WORKERS = 2
     private const val MAX_UNWRAP = 4
     private const val MAX_FILE_LINKS = 15
     private const val ANIMATION_GENRE_ID = 16
@@ -67,7 +69,13 @@ object StreamEngine {
     private val TOKEN_URL_ABS = Regex("""https?://[^"' ]*?(?:hubcloud|hubdrive)\.php\?[^"' ]+""")
     private val TOKEN_URL_REL = Regex("""(?:hubcloud|hubdrive)\.php\?[^"' ]+""")
     private val FILE_HOST_RE =
-        Regex("""(?i)(hubcloud|hubdrive|gdflix|gdshine|hubcdn|pixeldrain|workers\.dev/0:|\.mkv|\.mp4|\.m3u8)""")
+        Regex("""(?i)(hubcloud|hubdrive|gdflix|gdshine|hubcdn|pixeldrain|fastdlserver|linksmod|busycdn|instadl|drivebot|workers\.dev/0:|\.mkv|\.mp4|\.m3u8)""")
+    private val DIRECT_FILE_HOST_RE =
+        Regex("""(?i)(busycdn\.instadl|instadl\.|drivebot\.sbs|\.(?:mkv|mp4|m3u8)(?:[?#]|$))""")
+    private val BOLLY_GATEWAY_RE =
+        Regex("""(?i)(fastdlserver|linksmod|gdflix|hubcloud|hubdrive|gdshine|pixeldrain)""")
+    private val MULTIMOVIES_EMBED_RE =
+        Regex("""(?i)(vidrift|vidbolt|vidout|modiplay|iqsmartgames|2embed|vidsrc|streamtape|filemoon|mixdrop|upcloud|streamwish|dood|moviesnexus)""")
     private val QUALITY_TEXT_RE = Regex("""(?i)\b(2160p|1440p|1080p|720p|480p|4k)\b""")
     private val HUB_LANG_RE =
         Regex("""(?i)\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|dual|multi)\b""")
@@ -126,6 +134,12 @@ object StreamEngine {
         val extraHeaders: Map<String, String> = emptyMap(),
         val isDash: Boolean = false,
         val subtitles: List<SubtitleKit.Track> = emptyList(),
+        val obfuscationKey: String? = null,
+        val requiresBridge: Boolean = false,
+        /** The resolver already validated the master and first media segment. */
+        val verified: Boolean = false,
+        /** Time spent validating this stream before it was offered to the player. */
+        val probeMs: Long = 0,
     )
 
     private data class SubjectRef(
@@ -187,10 +201,29 @@ object StreamEngine {
             }
         }
         if (servers.isEmpty()) return
-        val sem = Semaphore(MAX_CONCURRENT)
+        val totalWorkers = Settings.workerCount()
+        val streamingWorkers = totalWorkers / 2
+        val semaphores = mapOf(
+            ServerTier.STREAMING to Semaphore(streamingWorkers),
+            ServerTier.ANIME to Semaphore(ANIME_WORKERS.coerceAtMost(totalWorkers)),
+            ServerTier.DOWNLOAD to Semaphore(totalWorkers - streamingWorkers),
+        )
+        val tierRank = mapOf(
+            ServerTier.STREAMING to 0,
+            ServerTier.ANIME to 1,
+            ServerTier.DOWNLOAD to 2,
+        )
+        val priorityOrder = Settings.providerPriorityOrder()
+            .withIndex().associate { (index, id) -> id to index }
+        val orderedServers = servers.sortedWith(
+            compareBy<ServerSpec> { priorityOrder[it.id] ?: Int.MAX_VALUE }
+                .thenBy { tierRank[it.tier] ?: 3 }
+                .thenBy { speedRank(it.speed) },
+        )
         coroutineScope {
-            servers.map { spec ->
+            orderedServers.map { spec ->
                 async {
+                    val sem = semaphores.getValue(spec.tier)
                     sem.acquire()
                     try {
                         val serverStart = System.currentTimeMillis()
@@ -279,7 +312,24 @@ object StreamEngine {
                                 if (spec.recordHealth) HealthMonitor.recordFailure(spec.id)
                             }
                         }
-                        val streams = outcome.orEmpty()
+                        var streams = outcome.orEmpty()
+                        if (streams.isEmpty() && spec.fallbackId != null) {
+                            val fallback = ServerFarm.allServers.firstOrNull { it.id == spec.fallbackId }
+                            if (fallback != null && fallback.id != spec.id &&
+                                Settings.serverEnabled(fallback.id) && HealthMonitor.isHealthy(fallback.id)
+                            ) {
+                                val fallbackStreams = withTimeoutOrNull(fallback.timeoutSec * 1000L) {
+                                    catching {
+                                        resolveOne(fallback, tmdbId, serverImdb, type, season, episode,
+                                            if (tmdbId > 0) ServerIdType.TMDB else ServerIdType.IMDB)
+                                    }.getOrNull()
+                                }.orEmpty()
+                                if (fallbackStreams.isNotEmpty()) {
+                                    Log.i("IndStream", "${spec.id}: fallback ${fallback.id} landed ${fallbackStreams.size} streams")
+                                    streams = fallbackStreams
+                                }
+                            }
+                        }
                         if (dual && streams.isEmpty() && crashed == null && !cleanMiss) {
                             Log.w("IndStream", "${spec.id}: no streams (recording failure)")
                             if (spec.recordHealth) HealthMonitor.recordFailure(spec.id)
@@ -296,6 +346,13 @@ object StreamEngine {
         }
     }
 
+    private fun speedRank(speed: ServerSpeed): Int = when (speed) {
+        ServerSpeed.VERY_FAST -> 0
+        ServerSpeed.FAST -> 1
+        ServerSpeed.NORMAL -> 2
+        ServerSpeed.SLOW -> 3
+    }
+
     suspend fun emit(
         streams: List<RawStream>,
         onLink: (ExtractorLink) -> Unit,
@@ -309,7 +366,7 @@ object StreamEngine {
         val emitted = java.util.Collections.synchronizedSet(HashSet<String>())
         if (streams.isEmpty()) return emitted
 
-        var liveSet = streams
+        var liveSet = streams.filterNot { knownImageHls(it) }
         if (!probeManifests) {
             val dead = withTimeoutOrNull(3000L) {
                 coroutineScope {
@@ -319,8 +376,10 @@ object StreamEngine {
                             async {
                                 gate.acquire()
                                 try {
-                                    HttpKit.aliveCheck(raw.url, raw.referer, raw.extraHeaders)
-                                        .takeIf { it == false }?.let { raw.url }
+                                    HttpKit.aliveCheck(
+                                        raw.url, raw.referer, raw.extraHeaders,
+                                        strict = raw.serverId.equals("gdmirror", true),
+                                    ).takeIf { it == false }?.let { raw.url }
                                 } finally {
                                     gate.release()
                                 }
@@ -335,7 +394,7 @@ object StreamEngine {
             }
         }
 
-        val ranked = liveSet.filter { it.url.isNotBlank() }
+        val ranked = liveSet.filter { it.url.isNotBlank() && validMediaUrl(it.url) }
 
         data class ResolvedEmit(
             val raw: RawStream,
@@ -343,59 +402,67 @@ object StreamEngine {
             val tagLabel: String,
             val fetchMs: Long? = null,
             val masterText: String? = null,
+            val imageOnly: Boolean = false,
         )
         val preResolved = coroutineScope {
+            val probeGate = Semaphore(4)
             ranked.map { raw ->
                 async {
-                    when {
-                        raw.isDash && probeManifests -> {
-                            val t0 = System.currentTimeMillis()
-                            val mpdText = fetchMasterText(raw, timeoutSec = 4)
-                            val measured = mpdText?.let { ManifestKit.bestHeightOf(it, raw.url) } ?: 0
-                            val fetchMs = System.currentTimeMillis() - t0
-                            val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
-                                ?: run {
-                                val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
-                                if (fromUrl > 0) fromUrl else -1
+                    probeGate.withPermit {
+                        when {
+                            raw.isDash && probeManifests -> {
+                                val t0 = System.currentTimeMillis()
+                                val mpdText = fetchMasterText(raw, timeoutSec = 4)
+                                val measured = mpdText?.let { ManifestKit.bestHeightOf(it, raw.url) } ?: 0
+                                val fetchMs = System.currentTimeMillis() - t0
+                                val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
+                                    ?: run {
+                                    val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
+                                    if (fromUrl > 0) fromUrl else -1
+                                }
+                                val tag = audioTagOf(raw, mpdText)
+                                ResolvedEmit(raw, h, tag, fetchMs)
                             }
-                            val tag = audioTagOf(raw, mpdText)
-                            ResolvedEmit(raw, h, tag, fetchMs)
-                        }
-                        raw.isM3u8 && probeManifests -> {
-                            val t0 = System.currentTimeMillis()
-                            val masterText = fetchMasterText(raw)
-                            val fetchMs = if (raw.inlineManifest != null) 0
-                            else masterText?.let { System.currentTimeMillis() - t0 }
-                            val h = (ManifestKit.bestHeightOf(masterText, raw.url).takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
-                            // The manifest's own audio declaration is the most specific data; it
-                            // overrides a coarser label stamped earlier in the chain.
-                            val tag = audioTagOf(raw, masterText)
-                            ResolvedEmit(raw, h, tag, fetchMs, masterText)
-                        }
-                        !raw.isM3u8 && probeManifests -> {
-                            // Skip the network probe when quality is already known from the label.
-                            val t0 = System.currentTimeMillis()
-                            val measured = if (raw.qualityHint > 0) 0
-                            else HttpKit.resolveHeight(raw.url, raw.referer, raw.extraHeaders)
-                            val fetchMs = if (raw.qualityHint > 0) 0L
-                            else (System.currentTimeMillis() - t0).takeIf { measured > 0 }
-                            val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
-                                ?: run {
-                                val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
-                                if (fromUrl > 0) fromUrl else -1
+                            raw.isM3u8 && probeManifests -> {
+                                val t0 = System.currentTimeMillis()
+                                val masterText = fetchMasterText(raw, timeoutSec = 5)
+                                val fetchMs = when {
+                                    raw.probeMs > 0 -> raw.probeMs
+                                    raw.inlineManifest != null -> 0L
+                                    else -> masterText?.let { System.currentTimeMillis() - t0 }
+                                }
+                                val h = (ManifestKit.bestHeightOf(masterText, raw.url).takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
+                                // The manifest's own audio declaration is the most specific data; it
+                                // overrides a coarser label stamped earlier in the chain.
+                                val tag = audioTagOf(raw, masterText)
+                                val imageOnly = hlsLooksLikeImageOrAd(raw, masterText)
+                                ResolvedEmit(raw, h, tag, fetchMs, masterText, imageOnly)
                             }
-                            val tag = raw.audioLabel
-                            ResolvedEmit(raw, h, tag, fetchMs)
-                        }
-                        else -> {
-                            var fullHeight = if (!raw.isM3u8 && raw.qualityHint <= 0) -1 else raw.qualityHint
-                            if (raw.isM3u8 && fullHeight < 0) fullHeight = 0
-                            if (raw.isM3u8 && fullHeight <= 0 && !raw.inlineManifest.isNullOrBlank()) {
-                                val h = ManifestKit.bestHeightOf(raw.inlineManifest, raw.url).takeIf { it > 0 } ?: 0
-                                if (h > 0) fullHeight = h
+                            !raw.isM3u8 && probeManifests -> {
+                                // Skip the network probe when quality is already known from the label.
+                                val t0 = System.currentTimeMillis()
+                                val measured = if (raw.qualityHint > 0) 0
+                                else HttpKit.resolveHeight(raw.url, raw.referer, raw.extraHeaders)
+                                val fetchMs = if (raw.qualityHint > 0) 0L
+                                else (System.currentTimeMillis() - t0).takeIf { measured > 0 }
+                                val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
+                                    ?: run {
+                                    val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
+                                    if (fromUrl > 0) fromUrl else -1
+                                }
+                                val tag = raw.audioLabel
+                                ResolvedEmit(raw, h, tag, fetchMs)
                             }
-                            val tag = raw.audioLabel
-                            ResolvedEmit(raw, fullHeight, tag)
+                            else -> {
+                                var fullHeight = if (!raw.isM3u8 && raw.qualityHint <= 0) -1 else raw.qualityHint
+                                if (raw.isM3u8 && fullHeight < 0) fullHeight = 0
+                                if (raw.isM3u8 && fullHeight <= 0 && !raw.inlineManifest.isNullOrBlank()) {
+                                    val h = ManifestKit.bestHeightOf(raw.inlineManifest, raw.url).takeIf { it > 0 } ?: 0
+                                    if (h > 0) fullHeight = h
+                                }
+                                val tag = raw.audioLabel
+                                ResolvedEmit(raw, fullHeight, tag)
+                            }
                         }
                     }
                 }
@@ -426,7 +493,11 @@ object StreamEngine {
                 if (heights.isNotEmpty()) onHeight(heights)
             }
         }
-        val ordered = preResolved.sortedBy { speedRankMs(it.fetchMs, it.tagLabel) }
+        val playable = preResolved.filterNot { it.imageOnly }
+        if (playable.size < preResolved.size) {
+            Log.i("IndStream", "dropped ${preResolved.size - playable.size} image/ad HLS link(s)")
+        }
+        val ordered = playable.sortedBy { speedRankMs(it.fetchMs, it.tagLabel) }
 
         val floorDroppedByServer = HashMap<String, Int>()
         val emittedByServer = HashMap<String, Int>()
@@ -441,12 +512,7 @@ object StreamEngine {
             emitted.add(raw.url)
             emittedByServer.merge(raw.serverId, 1, Int::plus)
 
-            val linkHeaders = LinkedHashMap<String, String>()
-            linkHeaders.putAll(raw.extraHeaders)
-            val rawReferer = raw.referer
-            if (!linkHeaders.containsKey("Referer") && !rawReferer.isNullOrBlank()) {
-                linkHeaders["Referer"] = rawReferer
-            }
+            val linkHeaders = PlaybackHeaders.forStream(raw.referer, raw.extraHeaders)
 
             val isAdaptive = raw.isM3u8
             val quality = r.fullHeight.takeIf { it > 0 }
@@ -457,12 +523,16 @@ object StreamEngine {
 
             val master = (r.masterText ?: raw.inlineManifest)?.takeIf { !raw.isDash && isAdaptive }
             val languages = master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
-            val variants = if (languages.size > 1) {
+            val splitAudio = raw.serverId.equals("multimovies", true) || raw.serverId.equals("gdmirror", true)
+            val variants = if (!splitAudio && languages.size > 1) {
                 languages.map { lang ->
                     lang to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url, lang) } ?: raw.url)
                 }
             } else {
-                listOf("" to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url) } ?: raw.url))
+                // GD/MultiMovies manifests already carry valid relative URIs and their
+                // segment hosts are sensitive to the player Referer. Keep the original
+                // manifest and let the local bridge add headers to every child request.
+                listOf("" to raw.url)
             }
             val playUrls = HashSet<String>()
             variants.forEach { (lang, playUrl) ->
@@ -483,11 +553,17 @@ object StreamEngine {
                     mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
                     originalLang = originalLang,
                 )
+                val bridged = if (LocalStreamBridge.shouldBridge(
+                        playUrl, linkHeaders, isAdaptive, raw.obfuscationKey, raw.requiresBridge,
+                    )
+                ) {
+                    LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey) ?: playUrl
+                } else playUrl
                 onLink(newExtractorLink(
                     source = sourceLabel, name = label,
-                    url = playUrl, type = linkType,
+                    url = bridged, type = linkType,
                 ) {
-                    referer = raw.referer ?: ""
+                    referer = PlaybackHeaders.header(linkHeaders, "Referer").orEmpty()
                     this.quality = quality
                     this.headers = linkHeaders
                 })
@@ -571,6 +647,7 @@ object StreamEngine {
     }
 
     private suspend fun fetchMasterText(raw: RawStream, timeoutSec: Int = 3): String? {
+        if (!raw.obfuscationKey.isNullOrBlank()) return raw.inlineManifest
         val headers = LinkedHashMap<String, String>()
         headers.putAll(raw.extraHeaders)
         if (!headers.containsKey("Referer") && !raw.referer.isNullOrBlank()) headers["Referer"] = raw.referer
@@ -637,14 +714,8 @@ object StreamEngine {
         }
     }
 
-    private fun subtitleProbeHeaders(raw: RawStream): Map<String, String> {
-        val headers = LinkedHashMap(raw.extraHeaders)
-        val referer = raw.referer
-        if (!headers.containsKey("Referer") && !referer.isNullOrBlank()) {
-            headers["Referer"] = referer
-        }
-        return headers
-    }
+    private fun subtitleProbeHeaders(raw: RawStream): Map<String, String> =
+        PlaybackHeaders.forStream(raw.referer, raw.extraHeaders)
 
     internal fun subtitleFileOf(
         serverName: String,
@@ -749,6 +820,13 @@ object StreamEngine {
             return emptyList()
         }
 
+        if (spec.id == "multinime") {
+            val result = MultiNime.resolve(tmdbId, type, season, episode, spec.name)
+            if (result.isNotEmpty()) { okServer(spec, start, "multinime flixcloud", result.size); return result }
+            failServer(spec, "multinime returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+
         if (spec.id == "vidy") {
             if (type != "movie" && (season <= 0 || episode <= 0)) {
                 Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
@@ -771,6 +849,17 @@ object StreamEngine {
             return emptyList()
         }
 
+        if (spec.id == "gdmirror") {
+            if (type != "movie" && (season <= 0 || episode <= 0)) {
+                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
+                return emptyList()
+            }
+            val result = resolveGdMirror(spec, tmdbId, imdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "gd mirror", result.size); return result }
+            failServer(spec, "gd mirror returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+
         if (spec.id == "vidly") {
             if (type != "movie" && (season <= 0 || episode <= 0)) {
                 Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
@@ -790,6 +879,30 @@ object StreamEngine {
             val result = resolveVidlink(spec, id, type, season, episode)
             if (result.isNotEmpty()) { okServer(spec, start, "vidlink api", result.size); return result }
             failServer(spec, "vidlink returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "netnaija") {
+            val result = NetNaija.resolve(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "netnaija api", result.size); return result }
+            failServer(spec, "netnaija returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "toonix") {
+            val title = TmdbService.fetchMeta(tmdbId, type)?.name
+                ?: throw CleanMissException("no title for tmdb=$tmdbId (title-keyed API)")
+            val result = Toonix.resolve(spec, title, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "toonix payload", result.size); return result }
+            failServer(spec, "toonix returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "tooniboy") {
+            if (type != "movie" && (season <= 0 || episode <= 0)) {
+                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
+                return emptyList()
+            }
+            val result = Tooniboy.resolve(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "tooniboy vidmoly hls", result.size); return result }
+            failServer(spec, "tooniboy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "moviebox") {
@@ -887,6 +1000,24 @@ object StreamEngine {
             val result = resolveMovy(spec, tmdbId, type, season, episode)
             if (result.isNotEmpty()) { okServer(spec, start, "movy api", result.size); return result }
             failServer(spec, "movy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "bollyflix") {
+            val result = resolveBollyflix(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "file index", result.size); return result }
+            failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "multimovies") {
+            val result = resolveMultimovies(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "embed index", result.size); return result }
+            failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        if (spec.id == "cineverse") {
+            val result = resolveCineverse(spec, tmdbId, type, season, episode)
+            if (result.isNotEmpty()) { okServer(spec, start, "cineverse/modiplay", result.size); return result }
+            failServer(spec, "cineverse returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
         if (spec.id == "animeworld") {
@@ -2349,6 +2480,87 @@ object StreamEngine {
         return out.map { it.key to it.value }
     }
 
+    internal fun multimoviesApiHits(
+        jsonText: String,
+        base: String,
+        type: String? = null,
+    ): List<Pair<String, String>> {
+        val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: return emptyList()
+        val wanted = when (type) {
+            "movie" -> "movie"
+            "tv", "series" -> "tv"
+            else -> null
+        }
+        val out = LinkedHashMap<String, String>()
+        val arrays = listOf("results", "movies", "tv_shows")
+        arrays.forEach { key ->
+            val arr = root.optJSONArray(key) ?: return@forEach
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val kind = item.optString("type").trim().lowercase()
+                if (wanted != null && kind.isNotBlank() && kind != wanted) continue
+                val path = item.optString("url").trim()
+                val title = item.optString("title").trim().ifBlank { item.optString("name").trim() }
+                if (path.isBlank() || title.isBlank()) continue
+                val year = item.optInt("year", 0)
+                val label = if (year > 0) "$title ($year)" else title
+                val href = if (path.startsWith("http")) path else base.trimEnd('/') + "/" + path.trimStart('/')
+                out.putIfAbsent(href, label)
+            }
+        }
+        return out.map { it.key to it.value }
+    }
+
+    internal fun multimoviesEmbedProvider(url: String): String? = when {
+        url.contains("vidrift.net", ignoreCase = true) -> "vidrift"
+        url.contains("vidbolt.xyz", ignoreCase = true) -> "vidbolt"
+        url.contains("vidout.pages.dev", ignoreCase = true) -> "vidout"
+        url.contains("iqsmartgames", ignoreCase = true) ||
+            url.contains("streams.iqsmartgames.com", ignoreCase = true) -> "gdmirror"
+        else -> null
+    }
+
+    internal fun vidoutUrls(body: String): List<String> {
+        val text = body.trim()
+        if (text.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        fun add(value: String?) {
+            val u = value?.trim().orEmpty()
+            if (u.startsWith("http") && (u.contains(".m3u8", true) || u.contains(".mp4", true))) out.add(u)
+        }
+        fun walk(value: Any?) {
+            when (value) {
+                is org.json.JSONObject -> value.keys().forEach { key -> walk(value.opt(key)) }
+                is org.json.JSONArray -> for (i in 0 until value.length()) walk(value.opt(i))
+                is String -> add(value)
+            }
+        }
+        runCatching {
+            if (text.startsWith("[")) walk(org.json.JSONArray(text)) else walk(org.json.JSONObject(text))
+        }
+        if (out.isEmpty()) text.lineSequence().forEach(::add)
+        return out.toList()
+    }
+
+    private suspend fun resolveVidout(
+        spec: ServerSpec, tmdbId: Int, type: String, season: Int,
+    ): List<RawStream> {
+        val path = if (type == "movie") "movie/$tmdbId" else "tv/$tmdbId/S${season.coerceAtLeast(1)}.json"
+        val body = fetchText(
+            "https://raw.githubusercontent.com/Watchout2025/api/refs/heads/main/hls/$path",
+            timeoutSec = 10,
+        ) ?: return emptyList()
+        return vidoutUrls(body).map { url ->
+            RawStream(
+                serverId = spec.id, serverName = spec.name, url = url,
+                isM3u8 = url.contains(".m3u8", true),
+                referer = "https://vidout.pages.dev/",
+                qualityHint = heightHintOf(url),
+                extraHeaders = mapOf("Referer" to "https://vidout.pages.dev/"),
+            )
+        }
+    }
+
     internal fun titleHits(html: String, base: String): List<Pair<String, String>> {
         val doc = Jsoup.parse(html, base)
         val out = LinkedHashMap<String, String>()
@@ -2795,7 +3007,7 @@ object StreamEngine {
                 )
                 continue
             }
-            if (VIDEO_EXT.containsMatchIn(host)) {
+            if (VIDEO_EXT.containsMatchIn(host) || DIRECT_FILE_HOST_RE.containsMatchIn(host)) {
                 out += rawFile(spec, label.ifBlank { hostLabel }, host, referer, hostLang, size)
                 continue
             }
@@ -2867,7 +3079,7 @@ object StreamEngine {
         }
         val title = meta?.name?.takeIf { it.isNotBlank() }
             ?: throw CleanMissException("no title for tmdb=$tmdbId")
-        val year = meta?.year?.take(4)
+        val year = meta.year?.take(4)
         fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
         var base = ""
         var searchHtml = ""
@@ -2983,12 +3195,331 @@ object StreamEngine {
         }
         val title = meta?.name?.takeIf { it.isNotBlank() }
             ?: throw CleanMissException("no title for tmdb=$tmdbId")
-        val pair = title to meta?.year?.take(4)
+        val pair = title to meta.year?.take(4)
         titleMetaCache[key] = pair to System.currentTimeMillis()
         return pair
     }
 
     private val LINK_HOST_RE = Regex("""links\.joshapp\.blog|mvlink\.blog""", RegexOption.IGNORE_CASE)
+
+    private suspend fun resolveBollyflix(
+        spec: ServerSpec,
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> {
+        val (title, year) = titleYear(tmdbId, type)
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        val candidates = (listOfNotNull(Domains.base("bollyflix")) +
+            listOf("https://new1.bollyflix.tours", "https://bollyflix.deal")).distinct()
+        var base = ""
+        var hits = emptyList<Pair<String, String>>()
+        for (candidate in candidates) {
+            val html = withTimeoutOrNull(12_000L) {
+                catching {
+                    app.get(
+                        "$candidate/search/${enc(title)}/page/1/",
+                        timeout = 12,
+                        headers = okHeaders(candidate),
+                    ).text
+                }.getOrNull()
+            }
+            if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
+            val found = (titleHits(html, candidate) + posterHits(html, candidate))
+                .distinctBy { it.first }
+            if (found.isNotEmpty()) { base = candidate; hits = found; break }
+            if (base.isBlank()) base = candidate
+        }
+        if (base.isBlank() || hits.isEmpty()) throw CleanMissException("no search hits")
+        val seasonPosts = if (type != "movie" && season > 0) {
+            hits.filter { seasonPackMatches(it.second, season) }
+                .sortedBy { TitleMatch.titleDistance(title, it.second) }
+                .map { it.first }
+        } else emptyList()
+        val posts = (seasonPosts + rankedPosts(hits, title, year)).distinct().take(6)
+        if (posts.isEmpty()) throw CleanMissException("no title match")
+        val result = firstSuccessParallel(posts, limit = posts.size.coerceAtMost(4)) { postUrl ->
+            bollyflixTryPost(spec, postUrl, type, season, episode)
+        }
+        return result.orEmpty().distinctBy { it.url }
+    }
+
+    private suspend fun bollyflixTryPost(
+        spec: ServerSpec,
+        postUrl: String,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream>? {
+        val post = fetchText(postUrl, postUrl) ?: return null
+        if (htmlLooksLikeChallenge(post)) return null
+        val links = (headingAnchorHits(post, postUrl, BOLLY_GATEWAY_RE) + fileHostLinks(post, postUrl))
+            .distinctBy { it.first }
+        val selected = episodeOrSeason(links, { "${it.second} ${it.first}" }, type, season, episode).take(8)
+        val out = mutableListOf<RawStream>()
+        for ((href, label) in selected) {
+            var pending = listOf(href to label)
+            val expanded = LinkedHashMap<String, String>()
+            repeat(3) {
+                val next = mutableListOf<Pair<String, String>>()
+                for ((url, tag) in pending) {
+                    if (DIRECT_FILE_HOST_RE.containsMatchIn(url)) {
+                        expanded.putIfAbsent(url, tag)
+                        continue
+                    }
+                    if (!BOLLY_GATEWAY_RE.containsMatchIn(url)) continue
+                    val page = fetchText(url, postUrl, timeoutSec = 10) ?: continue
+                    for ((found, foundTag) in harvestBollyLinks(page, url)) {
+                        if (DIRECT_FILE_HOST_RE.containsMatchIn(found)) expanded.putIfAbsent(found, tag.ifBlank { foundTag })
+                        else if (BOLLY_GATEWAY_RE.containsMatchIn(found)) next += found to tag
+                    }
+                }
+                pending = next.distinctBy { it.first }
+                if (pending.isEmpty()) return@repeat
+            }
+            if (expanded.isEmpty()) continue
+            val language = LinkNaming.languageLabel(label).ifBlank { releaseLanguageOf(label) }
+            val size = normalizeSizeToken(label)
+            out += hostStreams(spec, expanded.map { it.key to it.value }, label, postUrl, language, size)
+                .filter { it.qualityHint <= 0 || it.qualityHint >= 720 }
+            if (out.size >= MAX_FILE_LINKS) break
+        }
+        return out.takeIf { it.isNotEmpty() }?.distinctBy { it.url }
+    }
+
+    private fun harvestBollyLinks(html: String, base: String): List<Pair<String, String>> {
+        val text = html.replace("&amp;", "&")
+        val doc = Jsoup.parse(text, base)
+        val out = LinkedHashMap<String, String>()
+        doc.select("a[href]").forEach { a ->
+            val href = a.attr("abs:href").trim().replace("&amp;", "&")
+            if (!href.startsWith("http")) return@forEach
+            if (!DIRECT_FILE_HOST_RE.containsMatchIn(href) && !BOLLY_GATEWAY_RE.containsMatchIn(href)) return@forEach
+            out.putIfAbsent(href, a.text().trim())
+        }
+        Regex("""https?://[^\s"'<>\\]+""").findAll(text).forEach { m ->
+            val href = m.value.trimEnd('"', '\'', ',', ';').replace("&amp;", "&")
+            if (!href.startsWith("http")) return@forEach
+            if (!DIRECT_FILE_HOST_RE.containsMatchIn(href) && !BOLLY_GATEWAY_RE.containsMatchIn(href)) return@forEach
+            out.putIfAbsent(href, "")
+        }
+        return out.map { it.key to it.value }
+    }
+
+    private suspend fun resolveCineverse(
+        spec: ServerSpec,
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> {
+        val page = if (type == "movie") ServerFarm.buildMovieUrl(spec, tmdbId.toString())
+        else ServerFarm.buildTvUrl(spec, tmdbId.toString(), season, episode)
+        val html = cineverseFetch(page, spec.referer) ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        CINEVERSE_IFRAME.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { frame ->
+            val frameUrl = ManifestKit.resolveUrl(page, frame)
+            cineverseFetch(frameUrl, page)?.let { proxyHtml ->
+                out += parseCineverseProxy(proxyHtml)
+            }
+        }
+        out += parseCineverseStreams(html, page)
+        val headers = mapOf(
+            "User-Agent" to HttpKit.userAgent,
+            "Referer" to page,
+            "Origin" to (PlaybackHeaders.originOf(page) ?: spec.referer ?: page),
+        )
+        return out.mapNotNull { url ->
+            val clean = url.trim()
+            if (!isCineverseMedia(clean)) return@mapNotNull null
+            RawStream(
+                serverId = spec.id,
+                serverName = spec.name,
+                url = clean,
+                isM3u8 = clean.contains(".m3u8", true),
+                isDash = clean.contains(".mpd", true),
+                referer = page,
+                qualityHint = ManifestKit.resolutionFromUrl(clean),
+                extraHeaders = headers,
+                requiresBridge = false,
+            )
+        }.distinctBy { it.url }.take(6)
+    }
+
+    @Volatile private var cineverseCf: CloudflareKiller? = null
+
+    private fun cineverseCfKiller(): CloudflareKiller =
+        cineverseCf ?: CloudflareKiller().also { cineverseCf = it }
+
+    private suspend fun cineverseFetch(url: String, referer: String?): String? {
+        val headers = okHeaders(referer)
+        val first = withTimeoutOrNull(8_000L) {
+            catching { app.get(url, timeout = 8, headers = headers).text }.getOrNull()
+        }
+        if (!first.isNullOrBlank() && !htmlLooksLikeChallenge(first)) return first
+        return withTimeoutOrNull(20_000L) {
+            catching {
+                app.get(url, timeout = 20, headers = headers, interceptor = cineverseCfKiller()).text
+            }.getOrNull()
+        }?.takeIf { !htmlLooksLikeChallenge(it) }
+    }
+
+    private val CINEVERSE_IFRAME = Regex(
+        """<iframe[^>]+src=["']([^"']*proxy\.php[^"']*)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val CINEVERSE_MEDIA = Regex(
+        """https?://[^\s"'<>\\]+?\.(?:m3u8|mp4|mpd)(?:\?[^\s"'<>\\]*)?""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val CINEVERSE_DIRECT = Regex(
+        """(?:directSrc\s*[:=]|["']src["']\s*:)\s*["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun isCineverseMedia(value: String): Boolean {
+        val lower = value.lowercase()
+        return lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".mpd")
+    }
+
+    internal fun parseCineverseStreams(html: String, base: String): List<String> {
+        if (html.isBlank()) return emptyList()
+        val clean = html.replace("\\/", "/").replace("&amp;", "&")
+        val out = LinkedHashSet<String>()
+        CINEVERSE_DIRECT.findAll(clean).forEach { match ->
+            val value = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (value.isNotBlank()) out += ManifestKit.resolveUrl(base, value)
+        }
+        CINEVERSE_MEDIA.findAll(clean).forEach { out += it.value }
+        return out.filter { isCineverseMedia(it) }.distinct()
+    }
+
+    internal fun parseCineverseProxy(html: String): List<String> {
+        if (html.isBlank()) return emptyList()
+        val clean = html.replace("\\/", "/").replace("&amp;", "&")
+        val out = LinkedHashSet<String>()
+        Regex("""[?&]url=([^"'&\s]+)""", RegexOption.IGNORE_CASE).findAll(clean).forEach { match ->
+            runCatching { java.net.URLDecoder.decode(match.groupValues[1], "UTF-8") }
+                .getOrNull()?.takeIf { isCineverseMedia(it) }?.let { out += it }
+        }
+        CINEVERSE_MEDIA.findAll(clean).forEach { out += it.value }
+        return out.filter { isCineverseMedia(it) }.distinct()
+    }
+
+    private suspend fun resolveMultimovies(
+        spec: ServerSpec,
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> {
+        val (title, year) = titleYear(tmdbId, type)
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        val bases = (listOfNotNull(Domains.base("multimovies")) +
+            listOf("https://m1.multimovies.courses", "https://multimovies.wtf")).distinct()
+        var base = ""
+        var hits = emptyList<Pair<String, String>>()
+        for (candidate in bases) {
+            val apiJson = withTimeoutOrNull(12_000L) {
+                catching {
+                    app.get("$candidate/api/search?q=${enc(title)}&limit=20", timeout = 12, headers = okHeaders(candidate)).text
+                }.getOrNull()
+            }
+            val apiHits = apiJson?.takeIf { !htmlLooksLikeChallenge(it) }
+                ?.let { multimoviesApiHits(it, candidate, type) }.orEmpty()
+            if (apiHits.isNotEmpty()) { base = candidate; hits = apiHits; break }
+            val html = withTimeoutOrNull(12_000L) {
+                catching {
+                    app.get("$candidate/search?q=${enc(title)}", timeout = 12, headers = okHeaders(candidate)).text
+                }.getOrNull()
+            }
+            if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
+            val found = (titleHits(html, candidate) + ariaHits(html, candidate) + posterHits(html, candidate))
+                .distinctBy { it.first }
+            if (found.isNotEmpty()) { base = candidate; hits = found; break }
+            if (base.isBlank()) base = candidate
+        }
+        if (base.isBlank() || hits.isEmpty()) throw CleanMissException("no search hits")
+        val posts = rankedPosts(hits, title, year)
+        if (posts.isEmpty()) throw CleanMissException("no title match")
+        for (postUrl in posts.take(2)) {
+            val post = fetchText(postUrl, base) ?: continue
+            if (htmlLooksLikeChallenge(post)) continue
+            val embeds = multimoviesEmbeds(post, postUrl).take(8)
+            if (embeds.isEmpty()) continue
+            val resolved = coroutineScope {
+                embeds.map { embed ->
+                    async {
+                        val custom = when (multimoviesEmbedProvider(embed)) {
+                            "vidrift" -> runCatching {
+                                resolveVidrift(spec.copy(recordHealth = false), tmdbId, type, season, episode)
+                            }.getOrDefault(emptyList())
+                            "vidbolt" -> {
+                                val vidbolt = ServerFarm.allServers.firstOrNull { it.id == "vidbolt" }
+                                if (vidbolt == null) emptyList()
+                                else runCatching {
+                                    resolveVidbolt(
+                                        vidbolt.copy(id = spec.id, name = spec.name, recordHealth = false),
+                                        tmdbId, type, season, episode,
+                                    )
+                                }.getOrDefault(emptyList())
+                            }
+                            "vidout" -> runCatching {
+                                resolveVidout(spec.copy(recordHealth = false), tmdbId, type, season)
+                            }.getOrDefault(emptyList())
+                            "gdmirror" -> runCatching {
+                                resolveGdMirror(spec.copy(recordHealth = false), tmdbId, null, type, season, episode)
+                            }.getOrDefault(emptyList())
+                            else -> emptyList()
+                        }
+                        if (custom.isNotEmpty()) return@async custom
+                        val embedSpec = spec.copy(
+                            id = "mm-embed",
+                            movieUrl = embed,
+                            tvUrl = embed,
+                            referer = postUrl,
+                            isJsonApi = false,
+                            timeoutSec = 15,
+                            recordHealth = false,
+                        )
+                        runCatching {
+                            withTimeoutOrNull(15_000L) {
+                                resolveOne(embedSpec, 0, null, type, season, episode, ServerIdType.TMDB)
+                            }.orEmpty()
+                        }.getOrDefault(emptyList())
+                    }
+                }.awaitAll().flatten()
+            }
+            val out = resolved.map {
+                it.copy(serverId = spec.id, serverName = spec.name, mediaLabel = title)
+            }.distinctBy { it.url }
+            if (out.isNotEmpty()) return out.take(MAX_FILE_LINKS)
+        }
+        throw CleanMissException("no embeds")
+    }
+
+    private fun multimoviesEmbeds(html: String, base: String): List<String> {
+        val text = html.replace("&amp;", "&")
+        val doc = Jsoup.parse(text, base)
+        val out = LinkedHashMap<String, Unit>()
+        doc.select("iframe[src], iframe[data-src]").forEach { iframe ->
+            val src = iframe.attr("abs:src").ifBlank { iframe.attr("data-src") }
+                .trim().replace("&amp;", "&")
+            if (src.startsWith("http") && MULTIMOVIES_EMBED_RE.containsMatchIn(src)) out[src] = Unit
+        }
+        Regex("""https?://[^\s"'<>\\]+""").findAll(text).forEach { m ->
+            val url = m.value.trimEnd('"', '\'', ',', ';').replace("&amp;", "&")
+            if (url.startsWith("http") && MULTIMOVIES_EMBED_RE.containsMatchIn(url)) out[url] = Unit
+        }
+        return out.keys.toList()
+    }
+
+    private fun htmlLooksLikeChallenge(html: String): Boolean =
+        html.contains("cf-chl", true) || html.contains("Just a moment", true) ||
+            html.contains("Enable JavaScript", true) && html.length < 20_000
 
     private suspend fun resolveLinkIndex(
         spec: ServerSpec,
@@ -3817,7 +4348,7 @@ object StreamEngine {
         }
         val title = meta?.name?.takeIf { it.isNotBlank() }
             ?: throw CleanMissException("no title for tmdb=$tmdbId")
-        val year = meta?.year?.take(4)
+        val year = meta.year?.take(4)
         fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
         val out = mutableListOf<RawStream>()
         val seen = HashSet<String>()
@@ -3897,8 +4428,7 @@ object StreamEngine {
             null
         }
         val genres = meta?.genreIds
-        if (genres.isNullOrEmpty()) return true
-        return genres.contains(ANIMATION_GENRE_ID)
+        return genres?.contains(ANIMATION_GENRE_ID) == true
     }
 
     private const val ANIME_CATALOG = "https://watchanimeworld.one"
@@ -4795,6 +5325,421 @@ object StreamEngine {
         return out.values.toList()
     }
 
+    private object GdMirrorVars {
+        const val API = "https://streams.iqsmartgames.com"
+        const val PLAYER = "https://pro.iqsmartgames.com"
+        const val KEY = "e11a7debaaa4f5d25b671706ffe4d2acb56efbd4"
+        const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+    }
+
+    private data class GdMirrorEmbed(
+        val pageUrl: String,
+        val kind: String,
+        val id: String,
+        val season: String?,
+        val episode: String?,
+        val key: String?,
+    )
+
+    private data class GdMirrorSourceVars(
+        val api: String,
+        val player: String,
+        val playerHost: String,
+        val idType: String,
+        val id: String,
+        val season: String?,
+        val epname: String?,
+        val key: String,
+    )
+
+    private fun validMediaUrl(value: String): Boolean {
+        val uri = runCatching { java.net.URI(value.trim()) }.getOrNull() ?: return false
+        if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
+        val host = uri.host?.trim()?.trim('.') ?: return false
+        return host.isNotEmpty() && host.contains('.')
+    }
+
+    private val IMAGE_SEGMENT = Regex("""\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
+
+    private fun isImageSegment(value: String): Boolean =
+        IMAGE_SEGMENT.containsMatchIn(value) || gdMirrorAdMarker.containsMatchIn(value)
+
+    private fun knownImageHls(raw: RawStream): Boolean {
+        val u = raw.url.lowercase()
+        return u.contains("proxy.vidbolt.xyz") ||
+            u.contains("hanerix.com") ||
+            u.contains("morencius.com") ||
+            u.contains("dailytechdiscovery.cyou") ||
+            (u.contains("hscow.com") && (u.contains("/myhls/") || u.contains("/hls_mps/")))
+    }
+
+    private suspend fun hlsLooksLikeImageOrAd(raw: RawStream, master: String?): Boolean {
+        if (!raw.serverId.equals("multimovies", true) && !raw.serverId.equals("gdmirror", true)) return false
+        if (raw.verified) return false
+        if (knownImageHls(raw)) return true
+        val headers = LinkedHashMap(raw.extraHeaders)
+        if (!headers.keys.any { it.equals("Referer", true) } && !raw.referer.isNullOrBlank()) {
+            headers["Referer"] = raw.referer
+        }
+        if (!headers.keys.any { it.equals("Origin", true) }) {
+            PlaybackHeaders.originOf(raw.referer ?: headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
+                ?.let { headers["Origin"] = it }
+        }
+        val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return true
+        val playlist = ManifestKit.parseMaster(playlistText, raw.url) ?: return false
+        val variant = playlist.variants.maxByOrNull { it.height } ?: return false
+        val child = fetchText(variant.url, raw.referer, 5, headers) ?: return true
+        val first = child.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return true
+        if (isImageSegment(first)) return true
+        val probe = withTimeoutOrNull(4_000L) {
+            catching {
+                val response = app.get(
+                    first, timeout = 4,
+                    headers = headers + ("Range" to "bytes=0-15"),
+                )
+                Triple(response.code, response.headers["Content-Type"].orEmpty(), response)
+            }.getOrNull()
+        } ?: return true
+        val code = probe.first
+        val type = probe.second.lowercase()
+        if (code !in 200..299) return true
+        return type.startsWith("image/") || type.contains("text/html") || type.contains("application/json")
+    }
+
+    private val gdMirrorAdMarker = Regex(
+        """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|hanerix\.com|morencius\.com|dailytechdiscovery\.cyou)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun gdMirrorLooksAd(value: String?): Boolean =
+        value?.trim()?.takeIf { it.isNotEmpty() }?.let { gdMirrorAdMarker.containsMatchIn(it) } == true
+
+    private fun gdMirrorLooksManifest(value: String): Boolean {
+        val clean = value.substringBefore('?').substringBefore('#').lowercase()
+        if (clean.contains(".m3u8") || clean.contains(".mpd") || clean.endsWith(".txt")) return true
+        return clean.contains("/m/") && !clean.substringAfterLast('/').contains('.')
+    }
+
+    private fun gdMirrorFirstPlaylistUri(manifest: String): String? =
+        manifest.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+
+    private data class GdProbe(
+        val url: String,
+        val master: String,
+        val height: Int,
+        val ms: Long,
+    )
+
+    private data class GdCandidate(val url: String, val site: String)
+
+    private suspend fun gdMirrorProbe(url: String, headers: Map<String, String>): GdProbe? {
+        val started = System.currentTimeMillis()
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+        val master = fetchText(url, referer, 4, headers) ?: return null
+        if (!master.contains("#EXTM3U", ignoreCase = true)) return null
+        val first = gdMirrorFirstPlaylistUri(master) ?: return null
+        var mediaUrl = gdMirrorAbsolute(url, first)
+        if (gdMirrorLooksAd(mediaUrl)) return null
+        if (gdMirrorLooksManifest(mediaUrl)) {
+            val child = fetchText(mediaUrl, referer, 4, headers) ?: return null
+            if (gdMirrorLooksAd(child)) return null
+            val segment = gdMirrorFirstPlaylistUri(child) ?: return null
+            mediaUrl = gdMirrorAbsolute(mediaUrl, segment)
+            if (gdMirrorLooksAd(mediaUrl)) return null
+        }
+        if (!gdMirrorSegmentOk(mediaUrl, headers)) return null
+        val height = ManifestKit.bestHeightOf(master, url).takeIf { it > 0 } ?: 0
+        return GdProbe(url, master, height, System.currentTimeMillis() - started)
+    }
+
+    private suspend fun gdMirrorSegmentOk(url: String, headers: Map<String, String>): Boolean {
+        val probeHeaders = LinkedHashMap(headers).apply {
+            put("Range", "bytes=0-1023")
+            putIfAbsent("Accept-Encoding", "identity")
+        }
+        val result = withTimeoutOrNull(4_000L) {
+            catching {
+                val response = app.get(url, timeout = 4, headers = probeHeaders)
+                val type = response.headers["Content-Type"].orEmpty().lowercase()
+                response.code in 200..299 &&
+                    !type.startsWith("image/") &&
+                    !type.contains("text/html") &&
+                    !type.contains("json")
+            }.getOrNull()
+        }
+        return result == true
+    }
+
+    private fun gdMirrorBase64(value: String): ByteArray? {
+        runCatching { android.util.Base64.decode(value, android.util.Base64.DEFAULT) }
+            .getOrNull()?.let { return it }
+        return runCatching { java.util.Base64.getMimeDecoder().decode(value) }.getOrNull()
+    }
+
+    private data class GdMirrorFile(val slug: String, val fileName: String)
+
+    private data class GdMirrorMirror(val site: String, val base: String, val url: String)
+
+    private fun gdMirrorParseEmbed(url: String): GdMirrorEmbed? {
+        val path = Regex("""/embed/(movie|tv)/([^/?#]+)(?:/(\d+)(?:/(\d+))?)?""").find(url) ?: return null
+        val key = Regex("""[?&]key=([^&#]+)""").find(url)?.groupValues?.get(1)
+        return GdMirrorEmbed(
+            pageUrl = url,
+            kind = path.groupValues[1],
+            id = path.groupValues[2],
+            season = path.groupValues[3].ifEmpty { null },
+            episode = path.groupValues[4].ifEmpty { null },
+            key = key?.ifEmpty { null },
+        )
+    }
+
+    private fun gdMirrorJsVar(page: String, name: String): String? =
+        Regex("""(?:let|var|const)\s+$name\s*=\s*["']([^"']*)["']""").find(page)?.groupValues?.get(1)
+
+    private fun gdMirrorParseVars(page: String, embed: GdMirrorEmbed): GdMirrorSourceVars {
+        val id = gdMirrorJsVar(page, "FinalID")?.ifEmpty { null } ?: embed.id
+        val idType = gdMirrorJsVar(page, "idType")?.ifEmpty { null }
+            ?: if (id.startsWith("tt")) "imdbid" else "tmdbid"
+        val key = gdMirrorJsVar(page, "myKey")?.ifEmpty { null }
+            ?: embed.key?.ifEmpty { null }
+            ?: GdMirrorVars.KEY
+        val api = gdMirrorJsVar(page, "api_url")?.trimEnd('/')?.ifEmpty { null } ?: GdMirrorVars.API
+        val player = gdMirrorJsVar(page, "player_base")?.trimEnd('/')?.ifEmpty { null } ?: GdMirrorVars.PLAYER
+        val season = gdMirrorJsVar(page, "season")?.ifEmpty { null } ?: embed.season
+        val epname = gdMirrorJsVar(page, "epname")?.ifEmpty { null } ?: embed.episode
+        val host = Regex("""^https?://[^/]+""").find(player)?.value?.substringAfter("://").orEmpty()
+        return GdMirrorSourceVars(api, player, host, idType, id, season, epname, key)
+    }
+
+    private fun gdMirrorApiUrl(v: GdMirrorSourceVars): String {
+        val enc: (String) -> String = { java.net.URLEncoder.encode(it, "UTF-8") }
+        return if (v.season != null || v.epname != null) {
+            "${v.api}/myseriesapi?${v.idType}=${enc(v.id)}&season=${enc(v.season.orEmpty())}" +
+                "&epname=${enc(v.epname.orEmpty())}&key=${enc(v.key)}"
+        } else {
+            "${v.api}/mymovieapi?${v.idType}=${enc(v.id)}&key=${enc(v.key)}"
+        }
+    }
+
+    private fun gdMirrorParseFiles(json: org.json.JSONObject): List<GdMirrorFile> {
+        val arr = json.optJSONArray("data") ?: return emptyList()
+        val out = mutableListOf<GdMirrorFile>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val slug = o.optString("fileslug").trim().takeIf { it.isNotEmpty() } ?: continue
+            out += GdMirrorFile(slug, o.optString("filename"))
+        }
+        return out
+    }
+
+    private fun gdMirrorParseMirrors(body: String): List<GdMirrorMirror> {
+        val root = runCatching { org.json.JSONObject(body) }.getOrNull() ?: return emptyList()
+        val sources = root.optJSONObject("sources") ?: return emptyList()
+        val decoded = gdMirrorBase64(root.optString("mresult")) ?: return emptyList()
+        val mresult = runCatching { org.json.JSONObject(String(decoded, Charsets.UTF_8)) }.getOrNull()
+            ?: return emptyList()
+        val out = mutableListOf<GdMirrorMirror>()
+        val keys = sources.keys()
+        while (keys.hasNext()) {
+            val siteKey = keys.next()
+            val o = sources.optJSONObject(siteKey) ?: continue
+            val code = mresult.optString(siteKey).takeIf { it.isNotBlank() } ?: continue
+            val base = o.optString("siteUrl").takeIf { it.startsWith("http") } ?: continue
+            val site = o.optString("friendlyName").ifBlank { siteKey }
+            out += GdMirrorMirror(site, base, base + code)
+        }
+        return out.sortedWith(
+            compareBy(
+                { if (it.site.lowercase() == "streamhg") 0 else if (it.site.lowercase() == "earnvids") 1 else 2 },
+                { it.site },
+            ),
+        )
+    }
+
+    private fun gdMirrorExtractHls(html: String, mirrorBase: String): List<String> {
+        val start = html.indexOf("eval(function(p,a,c,k,e,d)")
+        val end = if (start >= 0) html.indexOf(".split('|')))", start) else -1
+        val unpacked = if (start >= 0 && end > start) {
+            gdMirrorUnpack(html.substring(start, end + ".split('|')))".length))
+        } else html
+        val text = unpacked ?: html
+        return listOf("hls4", "hls3", "hls2").mapNotNull { tag ->
+            Regex(""""$tag"\s*:\s*"([^"]+)"""").find(text)?.groupValues?.get(1)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { gdMirrorAbsolute(mirrorBase, it.replace("\\/", "/")) }
+        }.distinct()
+    }
+
+    private fun gdMirrorAbsolute(base: String, ref: String): String {
+        if (ref.startsWith("http", ignoreCase = true)) return ref
+        if (ref.startsWith("//")) return "https:$ref"
+        return runCatching { java.net.URI(base).resolve(ref).toString() }.getOrNull()
+            ?.takeIf { it.startsWith("http") } ?: ManifestKit.resolveUrl(base, ref)
+    }
+
+    private fun gdMirrorUnpack(block: String): String? = runCatching {
+        val m = Regex("""\}\('([\s\S]*?)',(\d+),(\d+),'([\s\S]*)'\.split\('\|'\)\)\)""")
+            .find(block) ?: return null
+        val p = gdMirrorUnescape(m.groupValues[1])
+        val a = m.groupValues[2].toInt()
+        val c = m.groupValues[3].toInt()
+        val k = m.groupValues[4].split('|')
+        fun keyOf(n: Int): String {
+            var x = n
+            var s = ""
+            do {
+                val d = x % a
+                s = (if (d > 35) (d + 29).toChar().toString() else d.toString(a)) + s
+                x /= a
+            } while (x > 0)
+            return s
+        }
+        var s = p
+        for (i in c - 1 downTo 0) {
+            val rep = k.getOrNull(i).orEmpty()
+            if (rep.isEmpty()) continue
+            s = Regex("\\b${Regex.escape(keyOf(i))}\\b").replace(s, java.util.regex.Matcher.quoteReplacement(rep))
+        }
+        s
+    }.getOrNull()
+
+    private fun gdMirrorUnescape(s: String): String {
+        val out = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            if (ch != '\\' || i + 1 >= s.length) {
+                out.append(ch)
+                i++
+                continue
+            }
+            when (val e = s[i + 1]) {
+                '\\' -> out.append('\\')
+                '\'' -> out.append('\'')
+                '"' -> out.append('"')
+                '/' -> out.append('/')
+                'n' -> out.append('\n')
+                'r' -> out.append('\r')
+                't' -> out.append('\t')
+                'x' -> {
+                    out.append(s.substring(i + 2, minOf(i + 4, s.length)).toIntOrNull(16)?.toChar() ?: e)
+                    i += 2
+                }
+                'u' -> {
+                    out.append(s.substring(i + 2, minOf(i + 6, s.length)).toIntOrNull(16)?.toChar() ?: e)
+                    i += 4
+                }
+                else -> out.append(e)
+            }
+            i += 2
+        }
+        return out.toString()
+    }
+
+    private suspend fun resolveGdMirror(
+        spec: ServerSpec,
+        tmdbId: Int,
+        imdbId: String?,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> = coroutineScope {
+        if (type != "movie" && (season <= 0 || episode <= 0)) return@coroutineScope emptyList()
+        val id = if (type == "movie" && !imdbId.isNullOrBlank()) imdbId else tmdbId.toString()
+        val pageUrl = if (type == "movie") {
+            "${GdMirrorVars.API}/embed/movie/$id?key=${GdMirrorVars.KEY}#"
+        } else {
+            "${GdMirrorVars.API}/embed/tv/$tmdbId/$season/$episode?key=${GdMirrorVars.KEY}#"
+        }
+        val headers = mapOf("User-Agent" to GdMirrorVars.UA, "Accept" to "text/html,*/*")
+        val html = fetchText(pageUrl, spec.referer, 12, headers) ?: return@coroutineScope emptyList()
+        val embed = gdMirrorParseEmbed(pageUrl) ?: return@coroutineScope emptyList()
+        val vars = gdMirrorParseVars(html, embed)
+        val json = fetchText(
+            gdMirrorApiUrl(vars),
+            embed.pageUrl,
+            12,
+            mapOf("User-Agent" to GdMirrorVars.UA, "Accept" to "application/json, text/plain, */*"),
+        ) ?: return@coroutineScope emptyList()
+        val files = gdMirrorParseFiles(runCatching { org.json.JSONObject(json) }.getOrNull() ?: return@coroutineScope emptyList())
+            .sortedByDescending { it.fileName.contains("hindi", ignoreCase = true) }
+            .take(2)
+        if (files.isEmpty()) return@coroutineScope emptyList()
+
+        val sem = Semaphore(2)
+        files.map { file ->
+            async { sem.withPermit { gdMirrorResolveFile(spec, vars, file, headers) } }
+        }.awaitAll().flatten()
+    }
+
+    private suspend fun gdMirrorResolveFile(
+        spec: ServerSpec,
+        vars: GdMirrorSourceVars,
+        file: GdMirrorFile,
+        headers: Map<String, String>,
+    ): List<RawStream> {
+        val enc: (String) -> String = { java.net.URLEncoder.encode(it, "UTF-8") }
+        val form = "sid=${enc(file.slug)}&UserFavSite=&currentDomain=${enc(vars.playerHost)}"
+            .toRequestBody("application/x-www-form-urlencoded".toMediaType())
+        val helper = withTimeoutOrNull(7_000L) {
+            catching {
+                app.post(
+                    "${vars.player}/embedhelper2.php",
+                    timeout = 7,
+                    headers = headers + ("Referer" to "${vars.player}/"),
+                    requestBody = form,
+                ).text
+            }.getOrNull()
+        } ?: return emptyList()
+        val hindi = file.fileName.contains("hindi", ignoreCase = true)
+        val playbackHeaders = headers + mapOf(
+            "Referer" to "${vars.player}/",
+            "Origin" to vars.player,
+        )
+        val mirrors = gdMirrorParseMirrors(helper).take(3)
+        val pages = coroutineScope {
+            mirrors.map { mirror ->
+                async { mirror to fetchText(mirror.url, "${vars.player}/", 6, headers) }
+            }.awaitAll()
+        }
+        val candidates = ArrayList<GdCandidate>()
+        for ((mirror, html) in pages) {
+            if (html.isNullOrBlank()) continue
+            for (url in gdMirrorExtractHls(html, mirror.base).take(2)) {
+                candidates += GdCandidate(url, mirror.site)
+            }
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        val sem = Semaphore(6)
+        val probes = coroutineScope {
+            candidates.distinctBy { it.url }.map { candidate ->
+                async {
+                    sem.withPermit {
+                        gdMirrorProbe(candidate.url, playbackHeaders)?.let { candidate to it }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+        return probes.sortedBy { it.second.ms }.take(2).map { (candidate, probe) ->
+            RawStream(
+                serverId = spec.id,
+                serverName = "${spec.name} (${candidate.site})",
+                url = probe.url,
+                isM3u8 = true,
+                referer = "${vars.player}/",
+                audioLabel = if (hindi) "Hindi" else "",
+                qualityHint = probe.height,
+                inlineManifest = probe.master,
+                extraHeaders = playbackHeaders,
+                verified = true,
+                probeMs = probe.ms,
+            )
+        }
+    }
+
     private suspend fun resolveVidly(
         spec: ServerSpec, tmdbId: Int, type: String, season: Int, episode: Int,
     ): List<RawStream> {
@@ -5279,7 +6224,11 @@ object StreamEngine {
             val now = System.currentTimeMillis()
             map.compute(key) { _, e ->
                 val existing = e?.takeIf { now <= it.expiresAt }?.streams.orEmpty()
-                Entry((existing + streams).distinctBy { it.url }, now + TTL_MS)
+                // GD mirror tokens are single-use: issuing a new link invalidates the old one.
+                val kept = if (streams.any { it.serverId.equals("gdmirror", true) }) {
+                    existing.filterNot { it.serverId.equals("gdmirror", true) }
+                } else existing
+                Entry((kept + streams).distinctBy { it.url }, now + TTL_MS)
             }
             if (map.size > MAX_ENTRIES) {
                 map.entries.removeIf { now > it.value.expiresAt }

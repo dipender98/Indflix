@@ -28,6 +28,8 @@ import org.json.JSONObject
 object HttpKit {
 
     const val DEFAULT_TIMEOUT = 12L
+    private const val PROBE_FRONT_BYTES = 128L * 1024L
+    private const val PROBE_TAIL_BYTES = 256L * 1024L
 
     val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
     val commonHeaders = mapOf("User-Agent" to userAgent)
@@ -55,6 +57,7 @@ object HttpKit {
         referer: String? = null,
         extraHeaders: Map<String, String> = emptyMap(),
         timeoutSec: Long = 2,
+        strict: Boolean = false,
     ): Boolean? = withTimeoutOrNull((timeoutSec + 1) * 1000L) {
         attempt {
             val headers = LinkedHashMap<String, String>().apply {
@@ -67,6 +70,7 @@ object HttpKit {
             when {
                 code == 404 || code == 410 -> false
                 code in 200..399 || code == 416 -> true
+                strict -> false
                 else -> null
             }
         }
@@ -83,11 +87,11 @@ object HttpKit {
             if (!referer.isNullOrBlank()) put("Referer", referer)
             putAll(extraHeaders)
         }
-        val front = fetchRange(url, "0-262143", hdrs)
+        val front = fetchRange(url, "0-${PROBE_FRONT_BYTES - 1}", hdrs)
         val moov = front?.let { findMoov(it) } ?: run {
             val total = contentLength(url, hdrs) ?: return 0
-            if (total <= 262_144) return 0
-            val start = (total - 524_288).coerceAtLeast(0)
+            if (total <= PROBE_FRONT_BYTES) return 0
+            val start = (total - PROBE_TAIL_BYTES).coerceAtLeast(0)
             fetchRange(url, "$start-${total - 1}", hdrs)?.let { findMoov(it) } ?: return 0
         }
         return heightFromMoov(moov)
@@ -176,6 +180,36 @@ object HttpKit {
     private fun read64(b: ByteArray, off: Int): Long =
         ((read32(b, off).toLong() and 0xFFFFFFFFL) shl 32) or
             (read32(b, off + 4).toLong() and 0xFFFFFFFFL)
+}
+
+object PlaybackHeaders {
+
+    fun forStream(referer: String?, extraHeaders: Map<String, String> = emptyMap()): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        headers["User-Agent"] = HttpKit.userAgent
+        extraHeaders.forEach { (key, value) ->
+            if (value.isNotBlank()) headers[key] = value
+        }
+        val effectiveReferer = header(headers, "Referer") ?: referer?.takeIf { it.isNotBlank() }
+        if (effectiveReferer != null && header(headers, "Referer") == null) {
+            headers["Referer"] = effectiveReferer
+        }
+        if (header(headers, "Origin") == null) {
+            originOf(effectiveReferer)?.let { headers["Origin"] = it }
+        }
+        return headers
+    }
+
+    fun header(headers: Map<String, String>, name: String): String? =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+    fun originOf(value: String?): String? {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: return null
+        val host = uri.host?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val port = uri.port
+        return if (port > 0) "$scheme://$host:$port" else "$scheme://$host"
+    }
 }
 
 object Base64Kit {
@@ -471,6 +505,8 @@ object TmdbService {
         val originalLanguage: String? = null,
         val poster: String? = null,
         val backdrop: String? = null,
+        val logo: String? = null,
+        val trailer: String? = null,
         val year: String? = null,
         val rating: Double? = null,
         val overview: String? = null,
@@ -930,7 +966,7 @@ object TmdbService {
         detailCache[cacheKey]?.let { return it }
         if (recentlyFailed(cacheKey)) return null
         return lead(cacheKey, metaInFlight) {
-            val reply = tmdbGet("meta $kind=$tmdbId", "/$kind/$tmdbId", "language=en-US&append_to_response=external_ids,credits")
+            val reply = tmdbGet("meta $kind=$tmdbId", "/$kind/$tmdbId", "language=en-US&append_to_response=external_ids,credits,images,videos")
             val json = reply.body
             val detail = json?.let { parseTmdbDetail(it, kind) }
             if (detail != null) {
@@ -1059,6 +1095,8 @@ object TmdbService {
                 originalLanguage = m.optString("original_language").takeIf { it.isNotBlank() && it != "null" },
                 poster = str(m, "poster_path")?.let { "$IMG_BASE$it" },
                 backdrop = str(m, "backdrop_path")?.let { "$IMG_BACKDROP$it" },
+                logo = bestLogo(m),
+                trailer = bestTrailer(m),
                 year = (str(m, "release_date") ?: str(m, "first_air_date"))?.take(4),
                 rating = m.optDouble("vote_average", -1.0).takeIf { it > 0 },
                 overview = str(m, "overview"),
@@ -1078,6 +1116,26 @@ object TmdbService {
         } catch (e: Exception) {
             null
         }
+    }
+
+    private fun bestLogo(root: JSONObject): String? {
+        val logos = root.optJSONObject("images")?.optJSONArray("logos") ?: return null
+        val items = (0 until logos.length()).mapNotNull { i -> logos.optJSONObject(i) ?: return@mapNotNull null }
+        val chosen = items.firstOrNull { it.optString("iso_639_1") == "en" }
+            ?: items.firstOrNull { it.optString("iso_639_1").isBlank() }
+            ?: items.firstOrNull()
+        return chosen?.optString("file_path")?.takeIf { it.isNotBlank() }?.let { "$IMG_BASE$it" }
+    }
+
+    private fun bestTrailer(root: JSONObject): String? {
+        val results = root.optJSONObject("videos")?.optJSONArray("results") ?: return null
+        val videos = (0 until results.length()).mapNotNull { i -> results.optJSONObject(i) ?: return@mapNotNull null }
+        val chosen = videos.firstOrNull {
+            it.optString("site") == "YouTube" && it.optString("type") == "Trailer" && it.optBoolean("official")
+        } ?: videos.firstOrNull { it.optString("site") == "YouTube" && it.optString("type") == "Trailer" }
+            ?: videos.firstOrNull { it.optString("site") == "YouTube" }
+        val key = chosen?.optString("key")?.takeIf { it.isNotBlank() } ?: return null
+        return "https://www.youtube.com/watch?v=$key"
     }
 
     private suspend fun fetchSeason(tmdbId: Int, season: Int): List<TmdbEpisode>? {

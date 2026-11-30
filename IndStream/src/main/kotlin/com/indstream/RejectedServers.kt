@@ -58,7 +58,6 @@ object RejectedServers {
             "index_preview clips only", "v65"),
         RejectedServer("streamflix", "StreamFlix", "not-reachable", "Catalogue ok but all mirrors dead.", "all mirrors dead", "v65"),
         RejectedServer("dudefilms", "DudeFilms", "removed-dead", "Replaced by KatMovieHD in v93 (dead).", removedIn = "v93"),
-        RejectedServer("multimovies", "Multimovies", "removed-dead", "Dropped in v93 (dead/blocked).", removedIn = "v93"),
         RejectedServer("rivestream", "Rivestream", "removed-dead", "Dropped in v93 (dead).", removedIn = "v93"),
         RejectedServer("katmoviehd", "KatMovieHD", "removed-dead", "Dropped in v94 (dead).", removedIn = "v94"),
         RejectedServer("vaplayer", "VaPlayer", "not-reachable", "API dead.", "API dead", "v68"),

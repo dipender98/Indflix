@@ -13,6 +13,18 @@ object Domains {
     private const val RETRY_MS = 60_000L
     private val INVALID_HOST = Regex("""^(?:www\.)?(?:google|bing|yahoo|duckduckgo|yandex)\.""", RegexOption.IGNORE_CASE)
 
+    private val FALLBACK = mapOf(
+        "multimovies" to "https://m1.multimovies.courses",
+        "bollyflix" to "https://new1.bollyflix.tours",
+        "vegamovies" to "https://vegamovies20.co.in",
+        "rogmovies" to "https://rogmovies.beauty",
+        "reanime" to "https://reanime.cz",
+        "4khdhub" to "https://4khdhub.one",
+        "hdhub4u" to "https://new8.hdhub4u.cl",
+        "moviesdrive" to "https://new3.moviesdrive.beer",
+        "movies4u" to "https://new9.movies4u.garden",
+    )
+
     private val map = ConcurrentHashMap<String, String>()
     private val refreshLock = Mutex()
     @Volatile private var fetchedAt = 0L
@@ -20,7 +32,8 @@ object Domains {
 
     suspend fun base(key: String): String? {
         refresh()
-        return map[key.lowercase()]
+        val id = key.lowercase()
+        return map[id] ?: FALLBACK[id]
     }
 
     private suspend fun refresh() {

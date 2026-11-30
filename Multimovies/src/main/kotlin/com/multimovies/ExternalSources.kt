@@ -594,31 +594,48 @@ object GdMirrorExtractor {
     }
 
     private suspend fun resolveSlug(vars: GdMirrorProtocol.Vars, file: GdMirrorProtocol.GdFile): List<GdMirrorStream> {
+        val playbackHeaders = mapOf(
+            "User-Agent" to UA,
+            "Accept" to "*/*",
+            "Referer" to vars.player + "/",
+            "Origin" to vars.player,
+        )
         val helperBody = HttpKit.postForm(
             "${vars.player}/embedhelper2.php",
             mapOf("sid" to file.slug, "UserFavSite" to "", "currentDomain" to vars.playerHost),
-            mapOf("User-Agent" to UA, "Accept" to "*/*", "Referer" to vars.player + "/"),
+            playbackHeaders,
             HELPER_BUDGET_MS,
         ) ?: return emptyList()
         val out = mutableListOf<GdMirrorStream>()
         for (m in GdMirrorProtocol.parseMirrors(helperBody).take(MAX_MIRRORS)) {
             val html = HttpKit.get(
                 m.url,
-                mapOf("User-Agent" to UA, "Accept" to "text/html,*/*", "Referer" to vars.player + "/"),
+                playbackHeaders + ("Accept" to "text/html,*/*"),
                 MIRROR_BUDGET_MS,
             ) ?: continue
-            GdMirrorProtocol.extractHls(html, m.base).forEach { url ->
+            for (url in GdMirrorProtocol.extractHls(html, m.base).take(4)) {
+                if (!playableHls(url, playbackHeaders)) continue
                 val hindi = GdMirrorProtocol.isHindiName(file.fileName)
                 out.add(
                     GdMirrorStream(
                         "GDMirror (${m.site}${if (hindi) " Hindi" else ""})",
-                        url, file.fileName, m.url,
+                        url, file.fileName, vars.player + "/",
                     )
                 )
             }
             if (out.size >= 3) break
         }
         return out
+    }
+
+    private suspend fun playableHls(url: String, headers: Map<String, String>): Boolean {
+        val master = HttpKit.get(url, headers, MIRROR_BUDGET_MS) ?: return true
+        val variant = GdMirrorProtocol.firstPlaylistUri(master) ?: return true
+        val variantUrl = GdMirrorProtocol.absolutize(url, variant)
+        if (GdMirrorProtocol.looksLikeAd(variantUrl)) return false
+        if (!GdMirrorProtocol.looksLikeManifest(variantUrl)) return true
+        val child = HttpKit.get(variantUrl, headers, MIRROR_BUDGET_MS) ?: return true
+        return !GdMirrorProtocol.looksLikeAd(child)
     }
 }
 
@@ -717,12 +734,29 @@ internal object GdMirrorProtocol {
         return found.distinct()
     }
 
-    private fun absolutize(base: String, ref: String): String {
+    internal fun absolutize(base: String, ref: String): String {
         if (ref.startsWith("http", ignoreCase = true)) return ref
         if (ref.startsWith("//")) return "https:$ref"
         val schemeHost = Regex("""^https?://[^/]+""").find(base)?.value ?: return ref
         return if (ref.startsWith("/")) "$schemeHost$ref" else "$schemeHost/$ref"
     }
+
+    private val AD_MARKER = Regex(
+        """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|hanerix\.com|morencius\.com|dailytechdiscovery\.cyou)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun looksLikeAd(value: String?): Boolean =
+        value?.let { AD_MARKER.containsMatchIn(it) } == true
+
+    internal fun looksLikeManifest(value: String): Boolean {
+        val clean = value.substringBefore('?').substringBefore('#').lowercase()
+        if (clean.contains(".m3u8") || clean.contains(".mpd") || clean.endsWith(".txt")) return true
+        return clean.contains("/m/") && !clean.substringAfterLast('/').contains('.')
+    }
+
+    internal fun firstPlaylistUri(manifest: String): String? =
+        manifest.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
 
     internal fun deanUnpack(block: String): String? = runCatching {
         val m = Regex("""\}\('([\s\S]*?)',(\d+),(\d+),'([\s\S]*)'\.split\('\|'\)\)\)""")
@@ -874,6 +908,94 @@ object VsEmbedExtractor {
             val src = HttpKit.getJson(u, budgetMs = 5_000L)?.optString("src")
                 ?.takeIf { it.startsWith("http") } ?: continue
             return src
+        }
+        return null
+    }
+}
+
+object VidriftExtractor {
+
+    private const val BASE_URL = "https://embed.vidrift.net"
+
+    suspend fun extract(tmdbId: String, type: String, season: Int?, episode: Int?): List<String> {
+        if (!tmdbId.matches(Regex("""\d{2,10}"""))) return emptyList()
+        val path = if (type == "tv") "tv/$tmdbId/${season ?: 1}/${episode ?: 1}" else "movie/$tmdbId"
+        val html = HttpKit.get(
+            "$BASE_URL/embed/$path",
+            mapOf("Accept" to "*/*", "User-Agent" to ""),
+            10_000L,
+        ) ?: return emptyList()
+        val marker = html.indexOf("var embedMeta")
+        if (marker < 0) return emptyList()
+        val brace = html.indexOf('{', marker)
+        if (brace < 0) return emptyList()
+        val meta = balancedJson(html, brace)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        fun add(raw: String?) {
+            val u = raw?.trim().orEmpty()
+            if (u.startsWith("http")) out.add(u)
+        }
+        val token = meta.optString("playbackToken").orEmpty()
+        val parent = meta.optString("parent").orEmpty()
+        if (token.isNotBlank()) {
+            val sourcePath = if (type == "tv") "tv/$tmdbId/${season ?: 1}/${episode ?: 1}" else "movie/$tmdbId"
+            for (provider in listOf("titan", "atlas", "lyra", "orion")) {
+                if (out.isNotEmpty()) break
+                val api = "$BASE_URL/api/source/$sourcePath?token=${URLEncoder.encode(token, "UTF-8")}" +
+                    "&provider=$provider&parent=${URLEncoder.encode(parent, "UTF-8")}"
+                val jo = HttpKit.getJson(
+                    api,
+                    mapOf("Accept" to "application/json", "User-Agent" to ""),
+                    10_000L,
+                ) ?: continue
+                val streams = jo.optJSONArray("streams") ?: continue
+                for (i in 0 until streams.length()) {
+                    val stream = streams.optJSONObject(i) ?: continue
+                    add(stream.optString("url").ifBlank { stream.optString("proxyUrl") })
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            meta.optJSONArray("orionStreams")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val stream = arr.optJSONObject(i) ?: continue
+                    add(stream.optString("url").ifBlank { stream.optString("proxyUrl") })
+                }
+            }
+            add(meta.optString("evionUrl"))
+        }
+        if (out.isEmpty()) {
+            Regex("""https?://[^"'\s<>]+(?:\.m3u8|\.mp4)[^"'\s<>]*""").findAll(html)
+                .map { it.value }
+                .filter(::isMediaUrl)
+                .forEach(::add)
+        }
+        return out.toList()
+    }
+
+    private fun balancedJson(text: String, start: Int): String? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until text.length) {
+            val c = text[i]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    c == '\\' -> escaped = true
+                    c == '"' -> inString = false
+                }
+                continue
+            }
+            when (c) {
+                '"' -> inString = true
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return text.substring(start, i + 1)
+                }
+            }
         }
         return null
     }

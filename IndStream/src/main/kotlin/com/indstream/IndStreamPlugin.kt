@@ -4,6 +4,7 @@ import com.lagradost.cloudstream3.*
 
 import android.content.Context
 import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.LoadResponse.Companion.addScore
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
@@ -33,6 +34,9 @@ class IndStream : Plugin() {
         Settings.init(context)
         registerMainAPI(IndStreamProvider())
         openSettings = { ctx -> Settings.openSettings(ctx) }
+        NetworkTuning.install()
+        LocalStreamBridge.prewarm()
+        ManifestLanguageProxy.prewarm()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             HttpKit.attempt { StreamEngine.prewarmMovieBoxToken() }
         }
@@ -381,8 +385,10 @@ class IndStreamProvider : MainAPI() {
                 else cineJob.await()?.let { cineMeta = it.first; cineIid = it.second }
             }
             cineJob.onAwait { c ->
-                if (!c?.first?.name.isNullOrBlank()) { cineMeta = c?.first; cineIid = c?.second }
-                else tmdbMeta = tmdbMetaJob.await()
+                c?.let { hit ->
+                    if (!hit.first?.name.isNullOrBlank()) { cineMeta = hit.first; cineIid = hit.second }
+                    else tmdbMeta = tmdbMetaJob.await()
+                }
             }
         }
         tmdbMetaJob.cancel()
@@ -455,13 +461,21 @@ class IndStreamProvider : MainAPI() {
         val dataUrl = if (effectiveTmdbId != null) TmdbUrlParser.tmdbUrl(effectiveTmdbId, type, resolvedImdb)
         else TmdbUrlParser.imdbUrl(resolvedImdb ?: return@coroutineScope null, type, null)
         val isMovie = type == "movie"
+        val art = effectiveTmdbId?.takeIf { Settings.betterPostersEnabled() }?.let {
+            withTimeoutOrNull(3000L) { Btttr.meta(it, type) }
+        }
+        val displayPoster = art?.poster ?: poster
+        val displayBackdrop = art?.background ?: backdrop
+        val displayLogo = art?.logo ?: won?.logo
+        val trailers = (listOfNotNull(won?.trailer) + art?.trailers.orEmpty()).distinct()
 
         if (isMovie) prewarm(effectiveTmdbId ?: 0, resolvedImdb, type)
 
         if (isMovie) {
             return@coroutineScope newMovieLoadResponse(title, url, TvType.Movie, dataUrl) {
-                this.posterUrl = poster
-                this.backgroundPosterUrl = backdrop
+                this.posterUrl = displayPoster
+                this.backgroundPosterUrl = displayBackdrop
+                this.logoUrl = displayLogo
                 this.year = year
                 this.plot = plot
                 this.tags = tags
@@ -469,6 +483,7 @@ class IndStreamProvider : MainAPI() {
                 this.duration = duration
                 resolvedImdb?.let { addImdbId(it) }
                 score?.let { addScore(it.toString(), 10) }
+                if (trailers.isNotEmpty()) addTrailer(trailers, referer = null)
             }
         }
 
@@ -490,8 +505,9 @@ class IndStreamProvider : MainAPI() {
         }
 
         return@coroutineScope newTvSeriesLoadResponse(title, url, TvType.TvSeries, epList) {
-            this.posterUrl = poster
-            this.backgroundPosterUrl = backdrop
+            this.posterUrl = displayPoster
+            this.backgroundPosterUrl = displayBackdrop
+            this.logoUrl = displayLogo
             this.year = year
             this.plot = plot
             this.tags = tags
@@ -499,6 +515,7 @@ class IndStreamProvider : MainAPI() {
             this.duration = duration
             resolvedImdb?.let { addImdbId(it) }
             score?.let { addScore(it.toString(), 10) }
+            if (trailers.isNotEmpty()) addTrailer(trailers, referer = null)
         }
     }
 

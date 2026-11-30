@@ -29,8 +29,14 @@ object Settings {
     private const val STREMIO_NUVIO_ADDONS = "stremio_addons"
     private const val STREMIO_NUVIO_OFF_PREFIX = "stremio_off_"
     private const val SHUFFLE_ROWS = "shuffle_rows"
+    private const val WORKER_COUNT = "worker_count"
+    private const val PROVIDER_PRIORITY = "provider_priority"
+    private const val PROVIDER_PRIORITY_ORDER = "provider_priority_order"
     private const val M3U_ENABLED = "m3u_enabled"
     private const val M3U_SOURCES = "m3u_sources"
+    private const val BETTER_POSTERS = "better_posters"
+    private const val GITHUB_PROXY = "github_proxy"
+    private const val CUSTOM_GITHUB_PROXY = "custom_github_proxy"
 
     @Volatile
     private var appContext: Context? = null
@@ -159,6 +165,15 @@ object Settings {
 
     @Volatile
     private var m3uSourcesCached: List<String>? = null
+
+    @Volatile
+    private var betterPostersCached: Boolean? = null
+
+    @Volatile
+    private var githubProxyCached: Boolean? = null
+
+    @Volatile
+    private var customGithubProxyCached: String? = null
 
     @Volatile
     private var aiProviderCached: String? = null
@@ -583,6 +598,182 @@ object Settings {
         }
         shuffleRowsCached = on
         appContext = context.applicationContext
+    }
+
+    fun betterPostersEnabled(): Boolean {
+        if (betterPostersCached == null) {
+            val ctx = appContext
+            betterPostersCached = ctx?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getBoolean(BETTER_POSTERS, true)
+                }.getOrDefault(true)
+            } ?: true
+        }
+        return betterPostersCached == true
+    }
+
+    const val PRIORITY_AUTO = "auto"
+    const val PRIORITY_DEFAULT = "moviebox"
+    private const val PRIORITY_LAYOUT = "provider_priority_layout"
+    private const val PRIORITY_LAYOUT_VERSION = 2
+
+    @Volatile
+    private var providerPriorityOrderCached: List<String>? = null
+
+    fun providerPriorityOrder(): List<String> {
+        val valid = ServerFarm.allServers.map { it.id }
+        providerPriorityOrderCached?.let { cached ->
+            return (cached.filter { it in valid } + valid).distinct()
+        }
+        val prefs = appContext?.let {
+            runCatching { it.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }.getOrNull()
+        }
+        val savedOrder = prefs?.getString(PROVIDER_PRIORITY_ORDER, null).orEmpty()
+        val legacy = prefs?.getString(PROVIDER_PRIORITY, null).orEmpty()
+        val parsed = savedOrder.split(',').map { it.trim() }.filter { it in valid }
+        val seed = when {
+            parsed.isNotEmpty() -> parsed
+            legacy in valid -> listOf(legacy)
+            else -> defaultProviderPriorityOrder()
+        }
+        val clean = (seed + valid).distinct().filter { it in valid }
+        val migrated = prefs?.let { moveMultiMoviesToMiddleOnce(it, clean) } ?: clean
+        if (appContext != null) providerPriorityOrderCached = migrated
+        return migrated
+    }
+
+    fun defaultProviderPriorityOrder(): List<String> {
+        val valid = ServerFarm.allServers.map { it.id }
+        return moveMultiMoviesToMiddle((listOf(PRIORITY_DEFAULT) + valid).distinct().filter { it in valid })
+    }
+
+    private fun moveMultiMoviesToMiddle(order: List<String>): List<String> {
+        if ("multimovies" !in order) return order
+        val without = order.filter { it != "multimovies" }
+        val middle = without.size / 2
+        return (without.take(middle) + "multimovies" + without.drop(middle)).distinct()
+    }
+
+    private fun moveMultiMoviesToMiddleOnce(
+        prefs: android.content.SharedPreferences,
+        order: List<String>,
+    ): List<String> {
+        if (prefs.getInt(PRIORITY_LAYOUT, 0) >= PRIORITY_LAYOUT_VERSION) return order
+        val migrated = moveMultiMoviesToMiddle(order)
+        runCatching {
+            prefs.edit()
+                .putString(PROVIDER_PRIORITY_ORDER, migrated.joinToString(","))
+                .putString(PROVIDER_PRIORITY, migrated.firstOrNull() ?: PRIORITY_DEFAULT)
+                .putInt(PRIORITY_LAYOUT, PRIORITY_LAYOUT_VERSION)
+                .apply()
+        }
+        return migrated
+    }
+
+    fun providerPriority(): String = providerPriorityOrder().firstOrNull() ?: PRIORITY_DEFAULT
+
+    fun saveProviderPriorityOrder(context: Context, ids: List<String>) {
+        val valid = ServerFarm.allServers.map { it.id }
+        val clean = (ids.filter { it in valid } + valid).distinct()
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(PROVIDER_PRIORITY_ORDER, clean.joinToString(","))
+                .putString(PROVIDER_PRIORITY, clean.firstOrNull() ?: PRIORITY_DEFAULT)
+                .putInt(PRIORITY_LAYOUT, PRIORITY_LAYOUT_VERSION)
+                .apply()
+        }
+        providerPriorityOrderCached = clean
+        appContext = context.applicationContext
+    }
+
+    fun saveProviderPriority(context: Context, id: String) {
+        val order = providerPriorityOrder().toMutableList()
+        order.remove(id)
+        order.add(0, id)
+        saveProviderPriorityOrder(context, order)
+    }
+
+    @Volatile
+    private var workerCountCached: Int? = null
+
+    fun workerCount(): Int {
+        if (workerCountCached == null) {
+            val ctx = appContext
+            val raw = ctx?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getInt(WORKER_COUNT, 8)
+                }.getOrDefault(8)
+            } ?: 8
+            workerCountCached = raw.takeIf { it in setOf(4, 8, 12, 16) } ?: 8
+        }
+        return workerCountCached ?: 8
+    }
+
+    fun saveWorkerCount(context: Context, count: Int) {
+        val clean = count.takeIf { it in setOf(4, 8, 12, 16) } ?: 8
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(WORKER_COUNT, clean).apply()
+        }
+        workerCountCached = clean
+        appContext = context.applicationContext
+    }
+
+    fun saveBetterPostersEnabled(context: Context, on: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(BETTER_POSTERS, on).apply()
+        }
+        betterPostersCached = on
+        appContext = context.applicationContext
+    }
+
+    fun githubProxyEnabled(): Boolean {
+        if (githubProxyCached == null) {
+            githubProxyCached = appContext?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getBoolean(GITHUB_PROXY, false)
+                }.getOrDefault(false)
+            } ?: false
+        }
+        return githubProxyCached == true
+    }
+
+    fun saveGithubProxy(context: Context, on: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(GITHUB_PROXY, on).apply()
+        }
+        githubProxyCached = on
+        appContext = context.applicationContext
+    }
+
+    fun customGithubProxy(): String {
+        if (customGithubProxyCached == null) {
+            customGithubProxyCached = appContext?.let {
+                runCatching {
+                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getString(CUSTOM_GITHUB_PROXY, "").orEmpty()
+                }.getOrDefault("")
+            } ?: ""
+        }
+        return customGithubProxyCached.orEmpty()
+    }
+
+    fun saveCustomGithubProxy(context: Context, raw: String): Boolean {
+        val clean = raw.trim()
+        if (clean.isNotEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) return false
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(CUSTOM_GITHUB_PROXY, clean).apply()
+        }
+        customGithubProxyCached = clean
+        appContext = context.applicationContext
+        return true
     }
 
     @Volatile

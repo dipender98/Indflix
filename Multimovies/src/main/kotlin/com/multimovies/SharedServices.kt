@@ -44,7 +44,7 @@ internal object HttpKit {
         }
     }
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = app.baseClient.newBuilder()
         .cookieJar(cookieJar)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)

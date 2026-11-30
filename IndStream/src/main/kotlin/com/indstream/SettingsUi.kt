@@ -1549,6 +1549,45 @@ object SettingsUi {
             "catalogue", TONE_PRIMARY, catalogueBody,
         )
 
+        val posterBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
+            val posterOpt = option(
+                "Better posters",
+                "Use BetterPosters (btttr.cc) artwork when available; TMDB remains the fallback.",
+            )
+            posterOpt.dot.visibility = View.GONE
+            val toggle = smallToggleState(Settings.betterPostersEnabled()) { on ->
+                Settings.saveBetterPostersEnabled(context, on)
+                paintOption(posterOpt, on)
+                setState("poster", if (on) "On" else "Off", on)
+            }
+            posterOpt.root.addView(
+                toggle.root,
+                LinearLayout.LayoutParams(dp(52), dp(32)).apply { leftMargin = dp(6) },
+            )
+            paintOption(posterOpt, Settings.betterPostersEnabled())
+            add(content, posterOpt.root, 12)
+            setState(
+                "poster",
+                if (Settings.betterPostersEnabled()) "On" else "Off",
+                Settings.betterPostersEnabled(),
+            )
+            scope.state = { Settings.betterPostersEnabled().toString() }
+            scope.restore = {
+                Settings.saveBetterPostersEnabled(context, scope.baseline.toBoolean())
+                toggle.setChecked(scope.baseline.toBoolean(), false)
+            }
+            scope.reset = {
+                Settings.saveBetterPostersEnabled(context, true)
+                toggle.setChecked(true, false)
+                paintOption(posterOpt, true)
+            }
+        }
+        sections += SectionSpec(
+            "poster", "Posters",
+            "Better artwork source",
+            "catalogue", TONE_PRIMARY, posterBody,
+        )
+
         val forYouBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
             val forYouRowOptions = LinkedHashMap<String, Option>()
             val forYouRowList = optionList()
@@ -1749,6 +1788,275 @@ object SettingsUi {
             "foryou", "Made for You",
             "Rows built from your watch history",
             "foryou", TONE_PRIMARY, forYouBody,
+        )
+
+        val performanceBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
+            var selected = Settings.workerCount()
+            val choices = listOf(4, 8, 12, 16)
+            val chips = LinkedHashMap<Int, TextView>()
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            choices.forEach { count ->
+                val target = chip("$count workers")
+                chips[count] = target
+                row.addView(target)
+            }
+            add(content, row, 12)
+
+            fun paint() {
+                chips.forEach { (count, target) -> markChip(target, count == selected) }
+                setState("performance", "$selected workers", true)
+            }
+            paint()
+            chips.forEach { (count, target) ->
+                target.setOnClickListener {
+                    if (count == selected) return@setOnClickListener
+                    selected = count
+                    Settings.saveWorkerCount(context, count)
+                    paint()
+                }
+            }
+            add(
+                content,
+                option(
+                    "Streaming / download split",
+                    "Half the workers stream immediately; half work the download hosts in parallel.",
+                ).root,
+                10,
+            )
+
+            scope.state = { Settings.workerCount().toString() }
+            scope.restore = {
+                selected = scope.baseline?.toIntOrNull()?.takeIf { it in choices } ?: 8
+                Settings.saveWorkerCount(context, selected)
+                paint()
+            }
+            scope.reset = {
+                selected = 8
+                Settings.saveWorkerCount(context, 8)
+                paint()
+            }
+        }
+        sections += SectionSpec(
+            "performance", "Performance",
+            "Streaming worker count",
+            "provider", TONE_PRIMARY, performanceBody,
+        )
+
+        val networkBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
+            var githubProxy = Settings.githubProxyEnabled()
+            val githubOpt = option(
+                "Custom GitHub proxy",
+                "Fetch public raw GitHub files through a proxy. Blank proxy falls back to ghproxy.net.",
+            )
+            githubOpt.dot.visibility = View.GONE
+            val proxyInput = field(Settings.customGithubProxy(), "https://ghproxy.net/")
+            val proxySave = action("Save proxy", true)
+
+            fun saveProxy() {
+                if (Settings.saveCustomGithubProxy(context, proxyInput.text.toString())) {
+                    proxyInput.error = null
+                    proxyInput.setText(Settings.customGithubProxy())
+                } else {
+                    proxyInput.error = "Use an http(s) proxy URL"
+                }
+            }
+
+            proxyInput.setOnFocusChangeListener { _, focused -> if (!focused) saveProxy() }
+            proxySave.setOnClickListener { saveProxy() }
+
+            fun paintNetwork() {
+                paintOption(githubOpt, githubProxy)
+                setState("network", "GitHub ${if (githubProxy) "on" else "off"}", githubProxy)
+            }
+
+            val githubToggle = smallToggleState(githubProxy) { on ->
+                githubProxy = on
+                if (on) saveProxy()
+                Settings.saveGithubProxy(context, on)
+                paintNetwork()
+            }
+            githubOpt.root.addView(
+                githubToggle.root,
+                LinearLayout.LayoutParams(dp(52), dp(32)).apply { leftMargin = dp(6) },
+            )
+
+            add(content, githubOpt.root, 12)
+            add(content, proxyInput, 6)
+            add(content, proxySave, 8)
+            paintNetwork()
+
+            var baseGithub = false
+            var baseProxy = ""
+            fun applyNetwork(gh: Boolean, proxy: String) {
+                githubProxy = gh
+                Settings.saveGithubProxy(context, gh)
+                Settings.saveCustomGithubProxy(context, proxy)
+                githubToggle.setChecked(gh, false)
+                proxyInput.setText(proxy)
+                paintNetwork()
+            }
+            scope.onBegin = {
+                baseGithub = Settings.githubProxyEnabled()
+                baseProxy = Settings.customGithubProxy()
+            }
+            scope.state = { "${Settings.githubProxyEnabled()}#${Settings.customGithubProxy()}" }
+            scope.restore = { applyNetwork(baseGithub, baseProxy) }
+            scope.reset = { applyNetwork(false, "") }
+            scope.saveActions += {
+                saveProxy()
+                true
+            }
+        }
+        sections += SectionSpec(
+            "network", "Network",
+            "GitHub fallback",
+            "performance", TONE_PRIMARY, networkBody,
+        )
+
+        val priorityBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
+            fun providerName(id: String): String =
+                ServerFarm.allServers.firstOrNull { it.id == id }?.name ?: id
+
+            fun validOrder(ids: List<String>): List<String> =
+                (ids.filter { id -> ServerFarm.allServers.any { it.id == id } } +
+                    ServerFarm.allServers.map { it.id }).distinct()
+
+            val order = Settings.providerPriorityOrder().toMutableList()
+            val head = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val titles = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            titles.addView(label("Position 1 is highest priority", 16f, TEXT, medium = true))
+            titles.addView(
+                label("The top host is tried first; lower rows remain fallbacks.", 13f, TEXT_DIM)
+                    .apply { setPadding(0, dp(4), 0, 0) },
+            )
+            head.addView(titles)
+            val reset = iconButton("reset", "Reset provider order")
+            head.addView(reset)
+            add(content, head, 12)
+
+            val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+            fun step(kind: String, description: String, enabled: Boolean, onClick: () -> Unit): FrameLayout {
+                val root = FrameLayout(context).apply {
+                    background = ripple(
+                        StateListDrawable().apply {
+                            addState(intArrayOf(android.R.attr.state_focused), rounded(SURFACE_HIGH, 12, 2, CONTROL))
+                            addState(intArrayOf(), rounded(SURFACE_HIGH, 12))
+                        },
+                    )
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(4) }
+                    isClickable = enabled
+                    isFocusable = enabled
+                    alpha = if (enabled) 1f else 0.4f
+                    contentDescription = description
+                    setOnClickListener { if (enabled) onClick() }
+                }
+                root.addView(
+                    ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.CENTER
+                        setImageDrawable(icon(kind, if (enabled) TEXT else TEXT_FAINT, 14))
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    },
+                )
+                return root
+            }
+
+            fun paint() {
+                setState("priority", "${providerName(order.firstOrNull() ?: Settings.PRIORITY_DEFAULT)} first", true)
+            }
+
+            fun render() {
+                list.removeAllViews()
+                order.forEachIndexed { index, id ->
+                    val item = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(12), dp(10), dp(8), dp(10))
+                        background = ripple(rounded(SURFACE_LOW, 14))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ).apply { bottomMargin = dp(6) }
+                    }
+                    item.addView(
+                        label("${index + 1}", 13f, TEXT_DIM, medium = true).apply {
+                            gravity = Gravity.CENTER
+                            background = rounded(SURFACE_HIGH, 10)
+                            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                            contentDescription = "Position ${index + 1}"
+                        },
+                    )
+                    item.addView(
+                        label(providerName(id), 15f, TEXT, medium = true).apply {
+                            setPadding(dp(10), 0, dp(6), 0)
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                        },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                    item.addView(
+                        step("up", "Move ${providerName(id)} up", index > 0) {
+                            val moved = order.removeAt(index)
+                            order.add(index - 1, moved)
+                            Settings.saveProviderPriorityOrder(context, order)
+                            paint()
+                            render()
+                        },
+                    )
+                    item.addView(
+                        step("down", "Move ${providerName(id)} down", index < order.lastIndex) {
+                            val moved = order.removeAt(index)
+                            order.add(index + 1, moved)
+                            Settings.saveProviderPriorityOrder(context, order)
+                            paint()
+                            render()
+                        },
+                    )
+                    list.addView(item)
+                }
+            }
+
+            add(content, list, 4)
+            render()
+            paint()
+
+            scope.state = { order.joinToString(",") }
+            scope.restore = {
+                val restored = validOrder(
+                    scope.baseline?.split(',')?.filter { it.isNotBlank() }.orEmpty().ifEmpty {
+                        Settings.defaultProviderPriorityOrder()
+                    },
+                )
+                Settings.saveProviderPriorityOrder(context, restored)
+                order.clear()
+                order.addAll(restored)
+                render()
+                paint()
+            }
+            scope.reset = {
+                val restored = Settings.defaultProviderPriorityOrder()
+                Settings.saveProviderPriorityOrder(context, restored)
+                order.clear()
+                order.addAll(restored)
+                render()
+                paint()
+            }
+            reset.setOnClickListener { scope.reset?.invoke() }
+        }
+        sections += SectionSpec(
+            "priority", "Provider Priority",
+            "Top host is tried first",
+            "provider", TONE_PRIMARY, priorityBody,
         )
 
         val serversBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
