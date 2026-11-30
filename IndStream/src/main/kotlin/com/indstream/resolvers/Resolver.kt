@@ -64,6 +64,11 @@ object ResolverRegistry {
         register(Movies4uResolver)
         register(BollyflixResolver)
         register(MultiMoviesResolver)
+        register(AddonResolver)
+        register(MultiNimeResolver)
+        register(NetNaijaResolver)
+        register(ToonixResolver)
+        register(TooniboyResolver)
     }
 
     fun register(resolver: ProviderResolver) {

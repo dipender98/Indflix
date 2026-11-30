@@ -704,21 +704,6 @@ object StreamEngine {
             (imdbId ?: throw CleanMissException("${spec.id}: IMDB id unavailable (TMDB lookup miss) - host stays in farm"))
         else tmdbId.toString()
 
-        if (spec.id == StremioNuvioAddons.SERVER_ID) {
-            if (type != "movie" && (season <= 0 || episode <= 0)) {
-                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
-                return emptyList()
-            }
-            val addonId = imdbId?.trim()?.takeIf { it.startsWith("tt") }
-            if (addonId == null) {
-                Reporting.failServer(spec, "IMDB id unavailable for addon lookup (soft miss, no breaker trip)", isCleanMiss = true)
-                return emptyList()
-            }
-            val result = StremioNuvioAddons.resolve(addonId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "addon manifests", result.size); return result }
-            Reporting.failServer(spec, "addons returned no playable streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
 
         val embedUrl = if (type == "movie") ServerFarm.buildMovieUrl(spec, id)
         else ServerFarm.buildTvUrl(spec, id, season, episode)
@@ -743,37 +728,10 @@ object StreamEngine {
             return emptyList()
         }
 
-        if (spec.id == "multinime") {
-            val result = MultiNime.resolve(tmdbId, type, season, episode, spec.name)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "multinime flixcloud", result.size); return result }
-            Reporting.failServer(spec, "multinime returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
 
-        if (spec.id == "netnaija") {
-            val result = NetNaija.resolve(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "netnaija api", result.size); return result }
-            Reporting.failServer(spec, "netnaija returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "toonix") {
-            val title = TmdbService.fetchMeta(tmdbId, type)?.name
-                ?: throw CleanMissException("no title for tmdb=$tmdbId (title-keyed API)")
-            val result = Toonix.resolve(spec, title, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "toonix payload", result.size); return result }
-            Reporting.failServer(spec, "toonix returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "tooniboy") {
-            if (type != "movie" && (season <= 0 || episode <= 0)) {
-                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
-                return emptyList()
-            }
-            val result = Tooniboy.resolve(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "tooniboy mirrors hls", result.size); return result }
-            Reporting.failServer(spec, "tooniboy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
+
+
+
         if (spec.isJsonApi) {
             val result = resolveJsonApi(spec, embedUrl, referer)
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, "json api", result.size); return result }
