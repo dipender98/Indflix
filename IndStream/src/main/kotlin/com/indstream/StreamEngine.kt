@@ -774,60 +774,6 @@ object StreamEngine {
             Reporting.failServer(spec, "tooniboy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
-        if (spec.id == "4khdhub") {
-            val result = resolveHub4k(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "hub file links", result.size); return result }
-            Reporting.failServer(spec, "hub returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "fsl") {
-            val result = resolveFsl(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "fast file links", result.size); return result }
-            Reporting.failServer(spec, "fast file family returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "hindmoviez") {
-            val result = resolveLinkIndex(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "link index files", result.size); return result }
-            Reporting.failServer(spec, "link index returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "hdhub4u") {
-            val result = resolveRotatorFiles(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "rotator archive files", result.size); return result }
-            Reporting.failServer(spec, "rotator archive returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "moviesdrive") {
-            val result = resolveRecoverFiles(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "recover search files", result.size); return result }
-            Reporting.failServer(spec, "recover search returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "7movies") {
-            val result = resolveApiDownloads(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "api downloads", result.size); return result }
-            Reporting.failServer(spec, "api downloads returned no files (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "movies4u") {
-            val result = resolveMovies4u(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "movies4u lookup files", result.size); return result }
-            Reporting.failServer(spec, "movies4u returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "bollyflix") {
-            val result = resolveBollyflix(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "file index", result.size); return result }
-            Reporting.failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        if (spec.id == "multimovies") {
-            val result = resolveMultimovies(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "embed index", result.size); return result }
-            Reporting.failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
         if (spec.isJsonApi) {
             val result = resolveJsonApi(spec, embedUrl, referer)
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, "json api", result.size); return result }
@@ -1602,7 +1548,7 @@ object StreamEngine {
         return live + url.removePrefix(old)
     }
 
-    private suspend fun resolveHub4k(
+    internal suspend fun resolveHub4k(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -1741,7 +1687,7 @@ object StreamEngine {
 
     private val LINK_HOST_RE = Regex("""links\.joshapp\.blog|mvlink\.blog""", RegexOption.IGNORE_CASE)
 
-    private suspend fun resolveBollyflix(
+    internal suspend fun resolveBollyflix(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -1847,7 +1793,7 @@ object StreamEngine {
     }
 
 
-    private suspend fun resolveMultimovies(
+    internal suspend fun resolveMultimovies(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -1969,7 +1915,7 @@ object StreamEngine {
     }
 
 
-    private suspend fun resolveLinkIndex(
+    internal suspend fun resolveLinkIndex(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -2062,7 +2008,7 @@ object StreamEngine {
         return pruneDeadStreams(out).takeIf { it.isNotEmpty() }
     }
 
-    private suspend fun resolveRotatorFiles(
+    internal suspend fun resolveRotatorFiles(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -2112,7 +2058,7 @@ object StreamEngine {
         throw CleanMissException("no file links")
     }
 
-    private suspend fun resolveRecoverFiles(
+    internal suspend fun resolveRecoverFiles(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -2337,7 +2283,7 @@ object StreamEngine {
         return out
     }
 
-    private suspend fun resolveApiDownloads(
+    internal suspend fun resolveApiDownloads(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -2387,7 +2333,7 @@ object StreamEngine {
         return out
     }
 
-    private suspend fun resolveMovies4u(
+    internal suspend fun resolveMovies4u(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -2733,7 +2679,7 @@ object StreamEngine {
         return normalizeSizeToken(heading)
     }
 
-    private suspend fun resolveFsl(
+    internal suspend fun resolveFsl(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,

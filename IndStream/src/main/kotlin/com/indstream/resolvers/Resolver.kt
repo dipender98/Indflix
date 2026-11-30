@@ -55,6 +55,15 @@ object ResolverRegistry {
         register(AnimeWorldResolver)
         register(HiAnimeResolver)
         register(MovieBoxResolver)
+        register(Hub4kResolver)
+        register(FslResolver)
+        register(LinkIndexResolver)
+        register(RotatorResolver)
+        register(RecoverResolver)
+        register(ApiDownloadsResolver)
+        register(Movies4uResolver)
+        register(BollyflixResolver)
+        register(MultiMoviesResolver)
     }
 
     fun register(resolver: ProviderResolver) {
