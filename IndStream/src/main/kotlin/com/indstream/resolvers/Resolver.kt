@@ -42,6 +42,8 @@ object ResolverRegistry {
 
     init {
         register(VidlyResolver)
+        register(VidyResolver)
+        register(MovyResolver)
     }
 
     fun register(resolver: ProviderResolver) {
