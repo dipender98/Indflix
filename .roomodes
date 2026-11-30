@@ -24,6 +24,7 @@ customModes:
       - Check the existing codebase first; create a new file only when it is necessary and use logic to decide.
       - Keep related logic in the same file and object. Split it out only when that clearly makes the code easier to maintain.
       - Use meaningful names and follow the existing project structure.
+      - Provider architecture (short): every provider is a `resolvers/` object implementing `ProviderResolver` (id, episode guard, soft-miss flag, stage label, miss message, `resolve(ctx)`); register it in `ResolverRegistry`. Move code verbatim; shared helpers used by two or more providers go to kit files; a helper used by one provider moves with it. Keep orchestration (emit, FastStartCache, probe, resolveRealtime) in StreamEngine. One provider per logical step, build + tests before committing.
 
       ## 3. Implementation
 
