@@ -11,11 +11,14 @@ import kotlin.test.assertTrue
 class TooniboyTest {
 
     @Test
-    fun registry_isAnimeOnly() {
-        val spec = ServerFarm.allServers.first { it.id == "tooniboy" }
-        assertEquals("Tooniboy", spec.name)
-        assertTrue(spec.animeOnly)
-        assertEquals("https://tooniboy.xyz/", spec.referer)
+    fun registry_isFirstAndAnimeOnly() {
+        val first = ServerFarm.allServers.first()
+        assertEquals("tooniboy", first.id)
+        assertEquals("Tooniboy", first.name)
+        assertTrue(first.animeOnly)
+        assertEquals("https://tooniboy.xyz/", first.referer)
+        assertTrue(first.movieUrl.startsWith("https://tooniboy.xyz/home"))
+        assertTrue(first.tvUrl.startsWith("https://tooniboy.xyz/home"))
     }
 
     @Test
@@ -57,5 +60,44 @@ class TooniboyTest {
         assertEquals(0, Tooniboy.embedPriority("https://vidmoly.net/embed-b.html"))
         assertEquals(1, Tooniboy.embedPriority("https://cloudy.upns.one/#token"))
         assertTrue(Tooniboy.embedPriority("https://filesforever.link/embed/a") > 1)
+    }
+
+    @Test
+    fun extractsFilesforeverSlug() {
+        assertEquals("sakyca4", Tooniboy.filesforeverSlug("https://filesforever.link/embed/sakyca4"))
+        assertEquals("tmssd6w", Tooniboy.filesforeverSlug("https://filesforever.link/file/tmssd6w"))
+        assertNull(Tooniboy.filesforeverSlug("https://vidmoly.net/embed-b.html"))
+    }
+
+    @Test
+    fun extractsVidaraCode() {
+        assertEquals("6eMTSMUskCPM", Tooniboy.vidaraCode("https://vidara.to/e/6eMTSMUskCPM"))
+        assertEquals("abc123", Tooniboy.vidaraCode("https://vidara.to/e/abc123?24"))
+        assertNull(Tooniboy.vidaraCode("https://vidmoly.net/embed-b.html"))
+    }
+
+    @Test
+    fun vidaraRanksAheadOfAbyss() {
+        val vidara = Tooniboy.embedPriority("https://vidara.to/e/6eMTSMUskCPM")
+        val abyss = Tooniboy.embedPriority("https://abyssplayer.com/OrZbOKNWP")
+        assertTrue(vidara < abyss)
+    }
+
+    @Test
+    fun ignoresTrailerAndBlankEmbeds() {
+        val html = """
+            <iframe src="https://www.youtube.com/embed/xBnMBU1DhFU"></iframe>
+            <div data-src="https://vidmoly.net/embed-b.html"></div>
+            <iframe src="about:blank"></iframe>
+        """.trimIndent()
+        assertEquals(listOf("https://vidmoly.net/embed-b.html"), Tooniboy.parseEmbeds(html))
+    }
+
+    @Test
+    fun filesforeverRanksAheadOfUnknownEmbeds() {
+        val filesforever = Tooniboy.embedPriority("https://filesforever.link/embed/sakyca4")
+        assertEquals(2, filesforever)
+        assertTrue(Tooniboy.embedPriority("https://abyssplayer.com/yAotaWZQd") > filesforever)
+        assertTrue(Tooniboy.embedPriority("https://unknown.example/embed/x") > filesforever)
     }
 }

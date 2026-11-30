@@ -901,7 +901,7 @@ object StreamEngine {
                 return emptyList()
             }
             val result = Tooniboy.resolve(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "tooniboy vidmoly hls", result.size); return result }
+            if (result.isNotEmpty()) { okServer(spec, start, "tooniboy mirrors hls", result.size); return result }
             failServer(spec, "tooniboy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
@@ -4431,13 +4431,17 @@ object StreamEngine {
         return genres?.contains(ANIMATION_GENRE_ID) == true
     }
 
-    private const val ANIME_CATALOG = "https://watchanimeworld.one"
+    private val ANIME_CATALOGS = listOf("https://animesalt.cx", "https://watchanimeworld.one")
+
+    @Volatile
+    private var animeCatalog = ANIME_CATALOGS.first()
     private const val ANIME_PLAYER = "https://play.zephyrix.org"
     private const val ANIME_INDEX = "https://hianime.at"
     private const val ANIME_EMBED = "ZokoAnime"
     private const val ANIME_EMBED_REFERER = "https://zokoanime.video/"
     private const val ANIME_OBF_KEY = "otaku-embed-v1"
-    private const val ANIME_CATALOG_REFERER = "$ANIME_CATALOG/"
+
+    private fun animeCatalogReferer(): String = "$animeCatalog/"
 
     data class AnimeCard(val url: String, val title: String, val movie: Boolean)
     data class AnimeRow(val id: String, val title: String, val kind: String)
@@ -4458,6 +4462,10 @@ object StreamEngine {
     private val ANIME_POST_ATTR = Regex("""data-post="(\d+)"""")
     private val ANIME_LI_POST_ATTR = Regex("""id="post-(\d+)"""")
     private val ANIME_PLAYER_RE = Regex("""play\.zephyrix\.org/video/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+    private val ANIME_ABYSS_DATA_RE = Regex("""player\.php\?data=([^"'&\s]+)""", RegexOption.IGNORE_CASE)
+    private val ANIME_ABYSS_HOST_RE = Regex("""abyss(?:player)?\.(?:com|to)""", RegexOption.IGNORE_CASE)
+
+    internal data class AnimeAbyssLink(val language: String, val url: String)
 
     private val ANIME_ROW_RE = Regex("""<a\s[^>]*class="[^"]*dynamic-name[^"]*"[^>]*>""", RegexOption.IGNORE_CASE)
     private val ANIME_HREF_ATTR = Regex("""href="([^"]*)"""", RegexOption.IGNORE_CASE)
@@ -4552,6 +4560,25 @@ object StreamEngine {
     internal fun animePlayerId(html: String): String? =
         ANIME_PLAYER_RE.find(html)?.groupValues?.get(1)
 
+    internal fun animeAbyssLinks(html: String): List<AnimeAbyssLink> {
+        val encoded = ANIME_ABYSS_DATA_RE.find(html)?.groupValues?.get(1) ?: return emptyList()
+        val decoded = runCatching { java.net.URLDecoder.decode(encoded, "UTF-8") }
+            .getOrDefault(encoded)
+            .replace(' ', '+')
+        val bytes = runCatching { java.util.Base64.getDecoder().decode(decoded) }.getOrNull()
+            ?: runCatching { java.util.Base64.getUrlDecoder().decode(decoded) }.getOrNull()
+            ?: return emptyList()
+        val array = runCatching { org.json.JSONArray(String(bytes, Charsets.UTF_8)) }.getOrNull()
+            ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val url = item.optString("link").trim()
+            if (!ANIME_ABYSS_HOST_RE.containsMatchIn(url)) return@mapNotNull null
+            val language = item.optString("language").trim()
+            AnimeAbyssLink(language, url)
+        }
+    }
+
     internal suspend fun findAnimeEpisode(
         seriesHtml: String,
         season: Int,
@@ -4602,39 +4629,76 @@ object StreamEngine {
         return null
     }
 
-    private suspend fun searchAnimeCards(keyword: String): List<AnimeCard> = try {
-        parseAnimeCards(
-            app.get(
-                "$ANIME_CATALOG/?s=${java.net.URLEncoder.encode(keyword, "UTF-8")}",
-                timeout = 15, headers = animeHeaders(ANIME_CATALOG_REFERER),
-            ).text,
-        )
-    } catch (c: kotlinx.coroutines.CancellationException) {
-        throw c
-    } catch (e: Exception) {
-        Log.w("IndStream", "anime catalog search failed: ${e.message}")
-        emptyList()
+    private fun animeCatalogCandidates(): List<String> {
+        val first = animeCatalog
+        return listOf(first) + ANIME_CATALOGS.filter { it != first }
     }
 
-    private suspend fun fetchAnimePage(url: String): String? = try {
-        app.get(url, timeout = 15, headers = animeHeaders(ANIME_CATALOG_REFERER)).text
-    } catch (c: kotlinx.coroutines.CancellationException) {
-        throw c
-    } catch (e: Exception) {
-        Log.w("IndStream", "anime page failed ($url): ${e.message}")
-        null
+    private fun animeCatalogOf(url: String): String? =
+        ANIME_CATALOGS.firstOrNull { url.startsWith("$it/") || url == it }
+
+    private fun animeWithCatalog(url: String, base: String): String =
+        url.replaceFirst(Regex("""^https?://[^/]+"""), base)
+
+    private suspend fun searchAnimeCards(keyword: String): List<AnimeCard> {
+        val path = "/?s=${java.net.URLEncoder.encode(keyword, "UTF-8")}"
+        for (base in animeCatalogCandidates()) {
+            try {
+                val cards = parseAnimeCards(
+                    app.get("$base$path", timeout = 15, headers = animeHeaders("$base/")).text,
+                )
+                if (cards.isNotEmpty()) {
+                    animeCatalog = base
+                    return cards
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                Log.w("IndStream", "anime catalog search failed (${base.take(40)}): ${e.message}")
+            }
+        }
+        return emptyList()
     }
 
-    private suspend fun animeSeasonHtml(post: String, season: Int): String? = try {
-        app.get(
-            "$ANIME_CATALOG/wp-admin/admin-ajax.php?action=action_select_season&season=$season&post=$post",
-            timeout = 12, headers = animeAjaxHeaders(ANIME_CATALOG_REFERER),
-        ).text
-    } catch (c: kotlinx.coroutines.CancellationException) {
-        throw c
-    } catch (e: Exception) {
-        Log.w("IndStream", "anime season $season failed: ${e.message}")
-        null
+    private suspend fun fetchAnimePage(url: String): String? {
+        val candidates = LinkedHashSet<String>().apply {
+            add(url)
+            animeCatalogCandidates().forEach { add(animeWithCatalog(url, it)) }
+        }
+        for (candidate in candidates) {
+            try {
+                val html = app.get(candidate, timeout = 15, headers = animeHeaders(animeCatalogReferer())).text
+                if (html.isNotBlank()) {
+                    animeCatalogOf(candidate)?.let { animeCatalog = it }
+                    return html
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                Log.w("IndStream", "anime page failed (${candidate.take(60)}): ${e.message}")
+            }
+        }
+        return null
+    }
+
+    private suspend fun animeSeasonHtml(post: String, season: Int): String? {
+        for (base in animeCatalogCandidates()) {
+            try {
+                val html = app.get(
+                    "$base/wp-admin/admin-ajax.php?action=action_select_season&season=$season&post=$post",
+                    timeout = 12, headers = animeAjaxHeaders("$base/"),
+                ).text
+                if (html.isNotBlank()) {
+                    animeCatalog = base
+                    return html
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                Log.w("IndStream", "anime season $season failed (${base.take(40)}): ${e.message}")
+            }
+        }
+        return null
     }
 
     private suspend fun animePlayerStream(playerId: String): String? = try {
@@ -4645,9 +4709,9 @@ object StreamEngine {
                 "User-Agent" to HttpKit.userAgent,
                 "X-Requested-With" to "XMLHttpRequest",
                 "Origin" to ANIME_PLAYER,
-                "Referer" to ANIME_CATALOG_REFERER,
+                "Referer" to animeCatalogReferer(),
             ),
-            data = mapOf("hash" to playerId, "r" to ANIME_CATALOG_REFERER),
+            data = mapOf("hash" to playerId, "r" to animeCatalogReferer()),
         ).text
         val json = org.json.JSONObject(body)
         json.optString("securedLink").takeIf { it.isNotBlank() }
@@ -4826,23 +4890,49 @@ object StreamEngine {
         }
         val pageHtml = if (pageUrl == hit.url) seriesHtml else fetchAnimePage(pageUrl)
             ?: throw CleanMissException("episode fetch failed: ${pageUrl.take(90)}")
+        val out = ArrayList<RawStream>()
+        for (link in animeAbyssLinks(pageHtml)) {
+            val resolved = AbyssProxy.resolve(link.url) ?: continue
+            if (resolved.height in 1..719) continue
+            val audio = LinkNaming.languageLabel(link.language)
+            out += RawStream(
+                serverId = spec.id, serverName = "${spec.name} Abyss",
+                url = resolved.url, isM3u8 = false,
+                qualityHint = resolved.height,
+                audioPriority = animeAudioPriority(audio),
+                audioLabel = audio,
+                mediaLabel = title,
+                verified = true,
+            )
+        }
         val playerId = animePlayerId(pageHtml)
-            ?: throw CleanMissException("no player on ${pageUrl.take(90)}")
-        val masterUrl = animePlayerStream(playerId)
-            ?: throw CleanMissException("player returned no source")
-        val playReferer = "$ANIME_PLAYER/"
-        val (label, height) = probeAudioHeight(masterUrl, playReferer)
-        return listOf(
-            RawStream(
-                serverId = spec.id, serverName = spec.name,
-                url = masterUrl, isM3u8 = true,
-                referer = playReferer,
-                qualityHint = height,
-                audioPriority = if (label.contains("Hindi")) 4 else 3,
-                audioLabel = label,
-                extraHeaders = mapOf("Referer" to playReferer),
-            ),
-        )
+        if (playerId != null) {
+            val masterUrl = animePlayerStream(playerId)
+            if (masterUrl != null) {
+                val playReferer = "$ANIME_PLAYER/"
+                val (label, height) = probeAudioHeight(masterUrl, playReferer)
+                if (height !in 1..719) {
+                    out += RawStream(
+                        serverId = spec.id, serverName = spec.name,
+                        url = masterUrl, isM3u8 = true,
+                        referer = playReferer,
+                        qualityHint = height,
+                        audioPriority = animeAudioPriority(label),
+                        audioLabel = label,
+                        extraHeaders = mapOf("Referer" to playReferer),
+                    )
+                }
+            }
+        }
+        if (out.isEmpty()) throw CleanMissException("no playable server on ${pageUrl.take(90)}")
+        return out.distinctBy { it.url }
+    }
+
+    private fun animeAudioPriority(label: String): Int = when {
+        label.contains("Hindi", ignoreCase = true) -> 4
+        label.contains("English", ignoreCase = true) -> 3
+        label.contains("Japanese", ignoreCase = true) -> 2
+        else -> 1
     }
 
     private suspend fun resolveHiAnime(
@@ -5408,7 +5498,7 @@ object StreamEngine {
     }
 
     private val gdMirrorAdMarker = Regex(
-        """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|hanerix\.com|morencius\.com|dailytechdiscovery\.cyou)""",
+        """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|dailytechdiscovery\.cyou)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -5424,6 +5514,11 @@ object StreamEngine {
     private fun gdMirrorFirstPlaylistUri(manifest: String): String? =
         manifest.lineSequence().map { it.trim() }
             .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+
+    private fun gdMirrorFirstVideoUri(manifest: String): String? =
+        manifest.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .firstOrNull { !isImageSegment(it) }
 
     private data class GdProbe(
         val url: String,
@@ -5441,14 +5536,12 @@ object StreamEngine {
         if (!master.contains("#EXTM3U", ignoreCase = true)) return null
         val first = gdMirrorFirstPlaylistUri(master) ?: return null
         var mediaUrl = gdMirrorAbsolute(url, first)
-        if (gdMirrorLooksAd(mediaUrl)) return null
         if (gdMirrorLooksManifest(mediaUrl)) {
             val child = fetchText(mediaUrl, referer, 4, headers) ?: return null
-            if (gdMirrorLooksAd(child)) return null
-            val segment = gdMirrorFirstPlaylistUri(child) ?: return null
+            val segment = gdMirrorFirstVideoUri(child) ?: return null
             mediaUrl = gdMirrorAbsolute(mediaUrl, segment)
-            if (gdMirrorLooksAd(mediaUrl)) return null
         }
+        if (gdMirrorLooksAd(mediaUrl)) return null
         if (!gdMirrorSegmentOk(mediaUrl, headers)) return null
         val height = ManifestKit.bestHeightOf(master, url).takeIf { it > 0 } ?: 0
         return GdProbe(url, master, height, System.currentTimeMillis() - started)
@@ -5672,6 +5765,29 @@ object StreamEngine {
         files.map { file ->
             async { sem.withPermit { gdMirrorResolveFile(spec, vars, file, headers) } }
         }.awaitAll().flatten()
+    }
+
+    internal suspend fun resolveFileHostSlug(
+        spec: ServerSpec,
+        slug: String,
+        fileName: String = "",
+    ): List<RawStream> {
+        val player = GdMirrorVars.PLAYER
+        val vars = GdMirrorSourceVars(
+            api = GdMirrorVars.API,
+            player = player,
+            playerHost = player.substringAfter("://"),
+            idType = "tmdbid",
+            id = slug,
+            season = null,
+            epname = null,
+            key = GdMirrorVars.KEY,
+        )
+        val headers = mapOf(
+            "User-Agent" to GdMirrorVars.UA,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        return gdMirrorResolveFile(spec, vars, GdMirrorFile(slug, fileName), headers)
     }
 
     private suspend fun gdMirrorResolveFile(
