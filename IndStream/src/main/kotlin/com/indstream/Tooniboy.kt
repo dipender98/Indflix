@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * Tooniboy exposes a small JSON search API and one page per episode/movie.
- * Its Vidmoly mirror is the most reliable source and resolves to a direct HLS URL.
+ * Vidmoly and filesforever mirrors resolve to verified HLS streams.
  */
 object Tooniboy {
     private const val BASE = "https://tooniboy.xyz"
@@ -21,6 +21,8 @@ object Tooniboy {
         RegexOption.IGNORE_CASE,
     )
     private val MEDIA = Regex("""https?://[^"'\\\s<>]+\.(?:m3u8|mp4)(?:\?[^"'\\\s<>]*)?""", RegexOption.IGNORE_CASE)
+    private val FILESFOREVER_SLUG = Regex("""filesforever\.[a-z]+/(?:embed|file)/([a-z0-9]+)""", RegexOption.IGNORE_CASE)
+    private val NON_STREAM_EMBED = Regex("""youtube\.|youtu\.be|about:blank""", RegexOption.IGNORE_CASE)
 
     internal data class Card(val title: String, val url: String, val movie: Boolean)
     private data class Page(val text: String, val url: String)
@@ -65,17 +67,37 @@ object Tooniboy {
         if (embeds.isEmpty()) return emptyList()
 
         val out = ArrayList<StreamEngine.RawStream>()
-        for (embed in embeds.sortedBy(::embedPriority).take(4)) {
-            val stream = when {
-                embed.contains("vidmoly.", true) -> resolveVidmoly(spec, embed, title)
-                embed.contains("cloudy.upns.one", true) -> resolveCloudy(spec, embed, title)
-                else -> resolveGeneric(spec, embed, title)
+        val deadline = System.currentTimeMillis() + 40_000L
+        for (embed in embeds.sortedBy(::embedPriority)) {
+            if (out.size >= 3 || System.currentTimeMillis() >= deadline) break
+            val streams = when {
+                embed.contains("vidmoly.", true) -> listOfNotNull(resolveVidmoly(spec, embed, title))
+                embed.contains("cloudy.upns.one", true) -> listOfNotNull(resolveCloudy(spec, embed, title))
+                embed.contains("vidara.", true) -> listOfNotNull(resolveVidara(spec, embed, title))
+                embed.contains("abyssplayer.", true) || embed.contains("abyss.to", true) ->
+                    listOfNotNull(resolveAbyss(spec, embed, title))
+                else -> {
+                    val slug = filesforeverSlug(embed)
+                    if (slug != null) resolveFilesforever(spec, slug, title)
+                    else listOfNotNull(resolveGeneric(spec, embed, title))
+                }
             }
-            if (stream != null) out += stream
-            if (out.size >= 2) break
+            out += streams.filter(::isAtLeast720p)
         }
         return out.distinctBy { it.url }
     }
+
+    internal fun filesforeverSlug(url: String): String? =
+        FILESFOREVER_SLUG.find(url)?.groupValues?.get(1)
+
+    internal fun vidaraCode(url: String): String? {
+        if (!url.contains("vidara.", ignoreCase = true)) return null
+        return url.substringAfterLast('/').substringBefore('?').trim()
+            .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
+    }
+
+    private fun isAtLeast720p(stream: StreamEngine.RawStream): Boolean =
+        stream.qualityHint == 0 || stream.qualityHint >= 720
 
     private suspend fun search(title: String): List<Card> = parseSearch(fetchSearchJson(title))
 
@@ -122,6 +144,7 @@ object Tooniboy {
             .map { it.trim() }
             .map { if (it.startsWith("//")) "https:$it" else it }
             .filter { it.startsWith("http") }
+            .filterNot { NON_STREAM_EMBED.containsMatchIn(it) }
             .distinct()
             .toList()
     }
@@ -129,8 +152,11 @@ object Tooniboy {
     internal fun embedPriority(url: String): Int = when {
         url.contains("vidmoly.", true) -> 0
         url.contains("cloudy.upns.one", true) -> 1
-        url.contains("filesforever.", true) -> 2
-        else -> 3
+        filesforeverSlug(url) != null -> 2
+        url.contains("vidara.", true) -> 3
+        url.contains("abyssplayer.", true) || url.contains("abyss.to", true) -> 4
+        url.contains("ravok.", true) -> 5
+        else -> 6
     }
 
     private suspend fun resolveVidmoly(
@@ -150,6 +176,7 @@ object Tooniboy {
             mapOf("Referer" to page.url, "Origin" to origin),
         )
         val probe = probeHls(masterUrl, headers) ?: return null
+        if (probe.height in 1..719) return null
         return StreamEngine.RawStream(
             serverId = spec.id,
             serverName = "${spec.name} Vidmoly",
@@ -180,6 +207,82 @@ object Tooniboy {
         return streamFromDirect(spec, "$CLOUDY/", url, title, "Cloudy")
     }
 
+    private suspend fun resolveVidara(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): StreamEngine.RawStream? {
+        val code = vidaraCode(embed) ?: return null
+        val origin = PlaybackHeaders.originOf(embed) ?: return null
+        val response = withTimeoutOrNull(12_000L) {
+            runCatching {
+                app.post(
+                    "$origin/api/stream",
+                    timeout = 12,
+                    headers = jsonHeaders() + ("Referer" to "$origin/"),
+                    json = mapOf("filecode" to code, "device" to "web"),
+                )
+            }.getOrNull()
+        } ?: return null
+        if (!response.isSuccessful) return null
+        val masterUrl = runCatching {
+            JSONObject(response.text).optString("streaming_url").trim()
+        }.getOrNull()?.takeIf { it.startsWith("http") } ?: return null
+        val headers = PlaybackHeaders.forStream(
+            "$origin/",
+            mapOf("Referer" to "$origin/", "Origin" to origin),
+        )
+        val probe = probeHls(masterUrl, headers) ?: return null
+        if (probe.height in 1..719) return null
+        return StreamEngine.RawStream(
+            serverId = spec.id,
+            serverName = "${spec.name} Vidara",
+            url = masterUrl,
+            isM3u8 = true,
+            referer = "$origin/",
+            qualityHint = probe.height,
+            audioLabel = probe.label,
+            mediaLabel = title,
+            inlineManifest = probe.master,
+            extraHeaders = headers,
+            verified = true,
+            requiresBridge = true,
+        )
+    }
+
+    private suspend fun resolveAbyss(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): StreamEngine.RawStream? {
+        val resolved = AbyssProxy.resolve(embed) ?: return null
+        return StreamEngine.RawStream(
+            serverId = spec.id,
+            serverName = "${spec.name} Abyss",
+            url = resolved.url,
+            isM3u8 = false,
+            qualityHint = resolved.height,
+            audioLabel = LinkNaming.languageLabel(title),
+            mediaLabel = title,
+            verified = true,
+        )
+    }
+
+    private suspend fun resolveFilesforever(
+        spec: ServerSpec,
+        slug: String,
+        title: String,
+    ): List<StreamEngine.RawStream> =
+        StreamEngine.resolveFileHostSlug(spec, slug, title)
+            .map {
+                it.copy(
+                    requiresBridge = true,
+                    audioLabel = it.audioLabel.ifBlank {
+                        StreamEngine.manifestAudioLabel(it.inlineManifest)
+                    },
+                )
+            }
+
     private suspend fun resolveGeneric(
         spec: ServerSpec,
         embed: String,
@@ -206,6 +309,7 @@ object Tooniboy {
         val hls = url.contains(".m3u8", true)
         val probe = if (hls) probeHls(url, headers) else probeDirect(url, headers)
         if (probe == null && hls) return null
+        if (probe != null && probe.height in 1..719) return null
         return StreamEngine.RawStream(
             serverId = spec.id,
             serverName = "${spec.name} $label",

@@ -43,6 +43,15 @@ object ServerFarm {
 
     val allServers: List<ServerSpec> = listOf(
         ServerSpec(
+            id = "tooniboy", name = "Tooniboy",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://tooniboy.xyz/home",
+            tvUrl = "https://tooniboy.xyz/home",
+            referer = "https://tooniboy.xyz/",
+            hasSubtitles = false, timeoutSec = 45,
+            animeOnly = true, speed = ServerSpeed.FAST,
+        ),
+        ServerSpec(
             id = "vidy", name = "Vidy",
             idType = ServerIdType.TMDB,
             movieUrl = "https://www.vidy.st/movie/{id}?color=DC2626",
@@ -273,15 +282,6 @@ object ServerFarm {
             movieUrl = "https://toonix.bond/",
             tvUrl = "https://toonix.bond/",
             referer = "https://toonix.bond/",
-            hasSubtitles = false, timeoutSec = 45,
-            animeOnly = true, speed = ServerSpeed.FAST,
-        ),
-        ServerSpec(
-            id = "tooniboy", name = "Tooniboy",
-            idType = ServerIdType.TMDB,
-            movieUrl = "https://tooniboy.xyz/movies/",
-            tvUrl = "https://tooniboy.xyz/series/",
-            referer = "https://tooniboy.xyz/",
             hasSubtitles = false, timeoutSec = 45,
             animeOnly = true, speed = ServerSpeed.FAST,
         ),

@@ -901,7 +901,7 @@ object StreamEngine {
                 return emptyList()
             }
             val result = Tooniboy.resolve(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { okServer(spec, start, "tooniboy vidmoly hls", result.size); return result }
+            if (result.isNotEmpty()) { okServer(spec, start, "tooniboy mirrors hls", result.size); return result }
             failServer(spec, "tooniboy returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
@@ -5408,7 +5408,7 @@ object StreamEngine {
     }
 
     private val gdMirrorAdMarker = Regex(
-        """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|hanerix\.com|morencius\.com|dailytechdiscovery\.cyou)""",
+        """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|dailytechdiscovery\.cyou)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -5424,6 +5424,11 @@ object StreamEngine {
     private fun gdMirrorFirstPlaylistUri(manifest: String): String? =
         manifest.lineSequence().map { it.trim() }
             .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+
+    private fun gdMirrorFirstVideoUri(manifest: String): String? =
+        manifest.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .firstOrNull { !isImageSegment(it) }
 
     private data class GdProbe(
         val url: String,
@@ -5441,14 +5446,12 @@ object StreamEngine {
         if (!master.contains("#EXTM3U", ignoreCase = true)) return null
         val first = gdMirrorFirstPlaylistUri(master) ?: return null
         var mediaUrl = gdMirrorAbsolute(url, first)
-        if (gdMirrorLooksAd(mediaUrl)) return null
         if (gdMirrorLooksManifest(mediaUrl)) {
             val child = fetchText(mediaUrl, referer, 4, headers) ?: return null
-            if (gdMirrorLooksAd(child)) return null
-            val segment = gdMirrorFirstPlaylistUri(child) ?: return null
+            val segment = gdMirrorFirstVideoUri(child) ?: return null
             mediaUrl = gdMirrorAbsolute(mediaUrl, segment)
-            if (gdMirrorLooksAd(mediaUrl)) return null
         }
+        if (gdMirrorLooksAd(mediaUrl)) return null
         if (!gdMirrorSegmentOk(mediaUrl, headers)) return null
         val height = ManifestKit.bestHeightOf(master, url).takeIf { it > 0 } ?: 0
         return GdProbe(url, master, height, System.currentTimeMillis() - started)
@@ -5672,6 +5675,29 @@ object StreamEngine {
         files.map { file ->
             async { sem.withPermit { gdMirrorResolveFile(spec, vars, file, headers) } }
         }.awaitAll().flatten()
+    }
+
+    internal suspend fun resolveFileHostSlug(
+        spec: ServerSpec,
+        slug: String,
+        fileName: String = "",
+    ): List<RawStream> {
+        val player = GdMirrorVars.PLAYER
+        val vars = GdMirrorSourceVars(
+            api = GdMirrorVars.API,
+            player = player,
+            playerHost = player.substringAfter("://"),
+            idType = "tmdbid",
+            id = slug,
+            season = null,
+            epname = null,
+            key = GdMirrorVars.KEY,
+        )
+        val headers = mapOf(
+            "User-Agent" to GdMirrorVars.UA,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        return gdMirrorResolveFile(spec, vars, GdMirrorFile(slug, fileName), headers)
     }
 
     private suspend fun gdMirrorResolveFile(

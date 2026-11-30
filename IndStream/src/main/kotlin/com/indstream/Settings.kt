@@ -614,9 +614,9 @@ object Settings {
     }
 
     const val PRIORITY_AUTO = "auto"
-    const val PRIORITY_DEFAULT = "moviebox"
+    const val PRIORITY_DEFAULT = "tooniboy"
     private const val PRIORITY_LAYOUT = "provider_priority_layout"
-    private const val PRIORITY_LAYOUT_VERSION = 2
+    private const val PRIORITY_LAYOUT_VERSION = 3
 
     @Volatile
     private var providerPriorityOrderCached: List<String>? = null
@@ -638,7 +638,7 @@ object Settings {
             else -> defaultProviderPriorityOrder()
         }
         val clean = (seed + valid).distinct().filter { it in valid }
-        val migrated = prefs?.let { moveMultiMoviesToMiddleOnce(it, clean) } ?: clean
+        val migrated = prefs?.let { migrateProviderPriorityOnce(it, clean) } ?: clean
         if (appContext != null) providerPriorityOrderCached = migrated
         return migrated
     }
@@ -655,12 +655,17 @@ object Settings {
         return (without.take(middle) + "multimovies" + without.drop(middle)).distinct()
     }
 
-    private fun moveMultiMoviesToMiddleOnce(
+    internal fun promoteProviderFirst(order: List<String>, id: String): List<String> {
+        if (id !in order) return order
+        return listOf(id) + order.filter { it != id }
+    }
+
+    private fun migrateProviderPriorityOnce(
         prefs: android.content.SharedPreferences,
         order: List<String>,
     ): List<String> {
         if (prefs.getInt(PRIORITY_LAYOUT, 0) >= PRIORITY_LAYOUT_VERSION) return order
-        val migrated = moveMultiMoviesToMiddle(order)
+        val migrated = promoteProviderFirst(moveMultiMoviesToMiddle(order), PRIORITY_DEFAULT)
         runCatching {
             prefs.edit()
                 .putString(PROVIDER_PRIORITY_ORDER, migrated.joinToString(","))
