@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.resolvers.NetMirrorResolver
+
 import com.indstream.withJsonSubtitles
 
 
@@ -36,24 +38,24 @@ class NetMirrorTest {
 
     @Test
     fun netmirrorDubLabel_policyOriginalPlusEnglishPlusIndian() {
-        assertEquals("Original", StreamEngine.netmirrorDubLabel("Japanese dub", isOriginal = true))
-        assertEquals("Original", StreamEngine.netmirrorDubLabel("Korean", isOriginal = true))
-        assertEquals("English", StreamEngine.netmirrorDubLabel("English dub", isOriginal = false))
-        assertEquals("Hindi", StreamEngine.netmirrorDubLabel("Hindi dub", isOriginal = false))
-        assertEquals("Tamil", StreamEngine.netmirrorDubLabel("Tamil dub", isOriginal = false))
-        assertEquals("Telugu", StreamEngine.netmirrorDubLabel("Telugu dub", isOriginal = false))
-        assertEquals("Bengali", StreamEngine.netmirrorDubLabel("Bengali dub", isOriginal = false))
-        assertEquals("Gujarati", StreamEngine.netmirrorDubLabel("Gujarati dub", isOriginal = false))
+        assertEquals("Original", NetMirrorResolver.netmirrorDubLabel("Japanese dub", isOriginal = true))
+        assertEquals("Original", NetMirrorResolver.netmirrorDubLabel("Korean", isOriginal = true))
+        assertEquals("English", NetMirrorResolver.netmirrorDubLabel("English dub", isOriginal = false))
+        assertEquals("Hindi", NetMirrorResolver.netmirrorDubLabel("Hindi dub", isOriginal = false))
+        assertEquals("Tamil", NetMirrorResolver.netmirrorDubLabel("Tamil dub", isOriginal = false))
+        assertEquals("Telugu", NetMirrorResolver.netmirrorDubLabel("Telugu dub", isOriginal = false))
+        assertEquals("Bengali", NetMirrorResolver.netmirrorDubLabel("Bengali dub", isOriginal = false))
+        assertEquals("Gujarati", NetMirrorResolver.netmirrorDubLabel("Gujarati dub", isOriginal = false))
         // Any declared language is evidence, not just English + the 9 Indian dubs.
-        assertEquals("Russian", StreamEngine.netmirrorDubLabel("Russian dub", isOriginal = false))
-        assertEquals("French", StreamEngine.netmirrorDubLabel("French dub", isOriginal = false))
-        assertEquals("Japanese", StreamEngine.netmirrorDubLabel("Japanese", isOriginal = false))
-        assertEquals("Arabic", StreamEngine.netmirrorDubLabel("Arabic sub", isOriginal = false))
+        assertEquals("Russian", NetMirrorResolver.netmirrorDubLabel("Russian dub", isOriginal = false))
+        assertEquals("French", NetMirrorResolver.netmirrorDubLabel("French dub", isOriginal = false))
+        assertEquals("Japanese", NetMirrorResolver.netmirrorDubLabel("Japanese", isOriginal = false))
+        assertEquals("Arabic", NetMirrorResolver.netmirrorDubLabel("Arabic sub", isOriginal = false))
         // Undeclared junk / unparseable labels stay null.
-        assertNull(StreamEngine.netmirrorDubLabel("ptbr dub", isOriginal = false))
-        assertNull(StreamEngine.netmirrorDubLabel("esla dub", isOriginal = false))
-        assertNull(StreamEngine.netmirrorDubLabel("Default", isOriginal = false))
-        assertNull(StreamEngine.netmirrorDubLabel(null, isOriginal = false))
+        assertNull(NetMirrorResolver.netmirrorDubLabel("ptbr dub", isOriginal = false))
+        assertNull(NetMirrorResolver.netmirrorDubLabel("esla dub", isOriginal = false))
+        assertNull(NetMirrorResolver.netmirrorDubLabel("Default", isOriginal = false))
+        assertNull(NetMirrorResolver.netmirrorDubLabel(null, isOriginal = false))
     }
 
     @Test
