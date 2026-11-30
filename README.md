@@ -28,14 +28,6 @@ https://raw.githubusercontent.com/dipender98/Indflix/builds/repo.json
 - 🎯 **Quality gate** — streams below 720p filtered out; up to 4K
 - ⚙️ **8-worker scheduler** — 4 streaming, 2 anime-only and 2 low-priority download workers
 
-
-Common blocks are a Cloudflare/Turnstile challenge, a 403 or 404 without the
-right `Referer`/`User-Agent`, expiring signed URLs, IP binding, ad-gated links
-and DRM. The plugin handles the fixable cases by forwarding the expected
-headers, retrying alternate id types, trying a fallback provider, skipping
-challenge pages and routing manifests and ranges through the local bridge. It
-does not bypass DRM or CAPTCHA gates; those links are treated as a clean miss.
-
 ## License
 
 [GPL-3.0](LICENSE) · [Third-party notices](NOTICE)
