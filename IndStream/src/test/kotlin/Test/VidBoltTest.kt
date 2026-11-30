@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.resolvers.VidBoltResolver
+
 import com.indstream.manifestAudioLabel
 
 
@@ -39,7 +41,7 @@ class VidBoltTest {
               {"url":"https://cdn.example/2160.mp4","kind":"mp4","quality":"4K","label":"UHD"}
             ]}}
         """.trimIndent()
-        val src = StreamEngine.vidboltSources(json)
+        val src = VidBoltResolver.vidboltSources(json)
         assertEquals(2, src.size)
         assertEquals("https://cdn.example/master.m3u8", src[0].url)
         assertEquals("hls", src[0].kind)
@@ -48,8 +50,8 @@ class VidBoltTest {
         assertTrue(src[0].master.contains("#EXTM3U"))
         assertEquals("4K", src[1].quality)
         assertEquals("UHD", src[1].label)
-        assertTrue(StreamEngine.vidboltSources("""{"stream":{"sources":[]}}""").isEmpty())
-        assertTrue(StreamEngine.vidboltSources("nope").isEmpty())
+        assertTrue(VidBoltResolver.vidboltSources("""{"stream":{"sources":[]}}""").isEmpty())
+        assertTrue(VidBoltResolver.vidboltSources("nope").isEmpty())
     }
 
     @Test
@@ -60,7 +62,7 @@ class VidBoltTest {
                "master":"<MPD><Period><AdaptationSet mimeType=\"audio/mp4\" xml:lang=\"hi\"><Representation codecs=\"mp4a.40.2\"/></AdaptationSet></Period></MPD>"}
             ]}}
         """.trimIndent()
-        val src = StreamEngine.vidboltSources(json)
+        val src = VidBoltResolver.vidboltSources(json)
         assertEquals(1, src.size)
         assertEquals("dash", src[0].kind)
         assertTrue(src[0].master.contains("<MPD"))
