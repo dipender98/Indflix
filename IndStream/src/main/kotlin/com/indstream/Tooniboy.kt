@@ -1,13 +1,20 @@
 package com.indstream
 
+import android.util.Log
 import com.lagradost.cloudstream3.app
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
  * Tooniboy exposes a small JSON search API and one page per episode/movie.
- * Vidmoly and filesforever mirrors resolve to verified HLS streams.
+ * Supported mirrors resolve to verified HLS or loopback MP4 streams.
  */
 object Tooniboy {
     private const val BASE = "https://tooniboy.xyz"
@@ -66,25 +73,49 @@ object Tooniboy {
         val embeds = parseEmbeds(page.text)
         if (embeds.isEmpty()) return emptyList()
 
-        val out = ArrayList<StreamEngine.RawStream>()
         val deadline = System.currentTimeMillis() + 40_000L
-        for (embed in embeds.sortedBy(::embedPriority)) {
-            if (out.size >= 3 || System.currentTimeMillis() >= deadline) break
-            val streams = when {
-                embed.contains("vidmoly.", true) -> listOfNotNull(resolveVidmoly(spec, embed, title))
-                embed.contains("cloudy.upns.one", true) -> listOfNotNull(resolveCloudy(spec, embed, title))
-                embed.contains("vidara.", true) -> listOfNotNull(resolveVidara(spec, embed, title))
-                embed.contains("abyssplayer.", true) || embed.contains("abyss.to", true) ->
-                    listOfNotNull(resolveAbyss(spec, embed, title))
-                else -> {
-                    val slug = filesforeverSlug(embed)
-                    if (slug != null) resolveFilesforever(spec, slug, title)
-                    else listOfNotNull(resolveGeneric(spec, embed, title))
-                }
-            }
-            out += streams.filter(::isAtLeast720p)
+        val resolved = coroutineScope {
+            val gate = Semaphore(8)
+            embeds.map { it to embedPriority(it) }
+                .sortedBy { it.second }
+                .map { (embed, priority) ->
+                    async {
+                        gate.withPermit {
+                            if (System.currentTimeMillis() >= deadline) return@withPermit emptyList()
+                            val timeout = if (priority >= 6) 8_000L else 20_000L
+                            withTimeoutOrNull(timeout) {
+                                try {
+                                    resolveEmbed(spec, embed, title)
+                                } catch (c: CancellationException) {
+                                    throw c
+                                } catch (e: Exception) {
+                                    Log.w("IndStream", "mirror resolve failed: ${e.message}")
+                                    emptyList()
+                                }
+                            }.orEmpty()
+                        }
+                    }
+                }.awaitAll()
         }
-        return out.distinctBy { it.url }
+        return resolved.flatten().filter(::isAtLeast720p).distinctBy { it.url }
+    }
+
+    private suspend fun resolveEmbed(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): List<StreamEngine.RawStream> = when {
+        embed.contains("vidmoly.", true) -> listOfNotNull(resolveVidmoly(spec, embed, title))
+        embed.contains("cloudy.upns.one", true) -> listOfNotNull(resolveCloudy(spec, embed, title))
+        embed.contains("vidara.", true) -> listOfNotNull(resolveVidara(spec, embed, title))
+        embed.contains("abyssplayer.", true) || embed.contains("abyss.to", true) ->
+            listOfNotNull(resolveAbyss(spec, embed, title))
+        embed.contains("ravok.", true) -> listOfNotNull(resolveRavok(spec, embed, title))
+        else -> {
+            val slug = filesforeverSlug(embed)
+            if (slug != null) resolveFilesforever(spec, slug, title)
+            else listOfNotNull(resolveGeneric(spec, embed, title))
+        }
     }
 
     internal fun filesforeverSlug(url: String): String? =
@@ -262,10 +293,22 @@ object Tooniboy {
             url = resolved.url,
             isM3u8 = false,
             qualityHint = resolved.height,
-            audioLabel = LinkNaming.languageLabel(title),
+            audioLabel = "",
             mediaLabel = title,
             verified = true,
         )
+    }
+
+    private suspend fun resolveRavok(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): StreamEngine.RawStream? {
+        val code = embed.substringAfter("/video/", "").substringBefore('?').trim()
+            .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: return null
+        val origin = PlaybackHeaders.originOf(embed) ?: return null
+        val masterUrl = StreamEngine.resolvePlayerApi(origin, code, "$origin/") ?: return null
+        return streamFromDirect(spec, "$origin/", masterUrl, title, "Ravok", origin)
     }
 
     private suspend fun resolveFilesforever(

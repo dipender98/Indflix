@@ -15,10 +15,20 @@ class AnimeWorldLiveCheckTest {
         val spec = ServerFarm.allServers.first { it.id == "animeworld" }
         val out = StreamEngine.resolveOne(spec, 207347, null, "tv", 1, 1)
         val abyss = out.filter { it.serverName.contains("Abyss") }
-        println("animeworld streams: ${out.map { "${it.audioLabel}:${it.qualityHint}:${it.url.take(50)}" }}")
-        assertTrue(abyss.size >= 2, "expected multiple language links")
+        println("animeworld streams: ${out.map { "${it.serverName}/${it.audioLabel}:${it.qualityHint}:${it.url.take(50)}" }}")
+        assertTrue(abyss.size >= 5, "expected every language link")
         assertTrue(abyss.any { it.audioLabel.equals("Hindi", true) })
         assertTrue(abyss.any { it.audioLabel.equals("English", true) })
+        assertTrue(out.any { it.serverName.contains("playX") }, "playX mirror must be visible")
+        val playX = out.first { it.serverName.contains("playX") }
+        val playXMaster = app.get(
+            playX.url,
+            headers = mapOf("Referer" to "https://ravok.buzz/"),
+            timeout = 15,
+        )
+        assertEquals(200, playXMaster.code)
+        assertTrue(playXMaster.text.contains("#EXTM3U"))
+        assertTrue(playX.requiresBridge)
 
         val stream = abyss.first()
         assertTrue(stream.qualityHint == 0 || stream.qualityHint >= 720)
