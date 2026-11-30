@@ -1,5 +1,8 @@
 package Test
 
+import com.indstream.manifestAudioLabel
+
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.StreamEngine
@@ -61,6 +64,6 @@ class VidBoltTest {
         assertEquals(1, src.size)
         assertEquals("dash", src[0].kind)
         assertTrue(src[0].master.contains("<MPD"))
-        assertEquals("Hindi", StreamEngine.manifestAudioLabel(src[0].master))
+        assertEquals("Hindi", manifestAudioLabel(src[0].master))
     }
 }

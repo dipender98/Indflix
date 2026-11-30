@@ -1,4 +1,5 @@
 package com.indstream
+import com.indstream.manifestAudioLabel
 
 import android.util.Log
 import com.lagradost.cloudstream3.app
@@ -328,7 +329,7 @@ object Tooniboy {
                 it.copy(
                     requiresBridge = true,
                     audioLabel = it.audioLabel.ifBlank {
-                        StreamEngine.manifestAudioLabel(it.inlineManifest)
+                        manifestAudioLabel(it.inlineManifest)
                     },
                 )
             }
@@ -393,7 +394,7 @@ object Tooniboy {
             ManifestKit.resolveUrl(childUrl, line)
         } else childUrl
         if (!probeSegment(segment, headers)) return null
-        return Probe(master, ManifestKit.bestHeightOf(master, url), StreamEngine.manifestAudioLabel(master))
+        return Probe(master, ManifestKit.bestHeightOf(master, url), manifestAudioLabel(master))
     }
 
     private suspend fun probeDirect(url: String, headers: Map<String, String>): Probe? {

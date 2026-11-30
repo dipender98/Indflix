@@ -1,5 +1,8 @@
 package Test
 
+import com.indstream.withJsonSubtitles
+
+
 import com.indstream.RawStream
 
 import com.indstream.ServerFarm
@@ -98,7 +101,7 @@ class BingrTest {
                 referer = "https://bingr.one/",
             ),
         )
-        val attached = StreamEngine.withJsonSubtitles(streams, org.json.JSONObject(json), "https://api.bingr.one")
+        val attached = withJsonSubtitles(streams, org.json.JSONObject(json), "https://api.bingr.one")
         assertEquals(1, attached.size)
         assertTrue(
             attached[0].subtitles.any { it.url == "https://api.bingr.one/subs/hi.vtt" },

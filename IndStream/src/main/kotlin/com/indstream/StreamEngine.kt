@@ -113,14 +113,6 @@ object StreamEngine {
         RegexOption.IGNORE_CASE,
     )
 
-    private inline fun <T> catching(block: () -> T): Result<T> =
-        try {
-            Result.success(block())
-        } catch (c: kotlinx.coroutines.CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
 
     data class SubjectRef(
         val id: String,
@@ -597,11 +589,6 @@ object StreamEngine {
 
     private val warmLabelGate = Semaphore(6)
 
-    private fun manifestAudioTag(master: ManifestKit.MasterPlaylist?): String =
-        master?.let {
-            ManifestKit.audioLanguageLabel(it).orEmpty()
-                .ifBlank { if (it.isMultiAudio) "Multi" else "" }
-        }.orEmpty()
 
     /**
      * Audio tag for an emitted stream: the manifest's own declaration first, a declared source
@@ -610,14 +597,6 @@ object StreamEngine {
     internal fun audioTagOf(raw: RawStream, masterText: String?): String =
         manifestAudioLabel(masterText).ifBlank { raw.audioLabel }.orEmpty()
 
-    /** Declared audio languages from either manifest format; blank when nothing is declared. */
-    internal fun manifestAudioLabel(text: String?): String {
-        if (text.isNullOrBlank()) return ""
-        if (text.contains("<MPD", ignoreCase = true)) {
-            return ManifestKit.mpdAudioLanguages(text).distinct().joinToString(", ")
-        }
-        return manifestAudioTag(ManifestKit.parseMaster(text, ""))
-    }
 
     private suspend fun fetchMasterText(raw: RawStream, timeoutSec: Int = 3): String? {
         if (!raw.obfuscationKey.isNullOrBlank()) return raw.inlineManifest
@@ -701,41 +680,6 @@ object StreamEngine {
         return file
     }
 
-    /** Attaches subtitle tracks found anywhere in a provider payload to every stream of that provider. */
-    internal fun withJsonSubtitles(
-        streams: List<RawStream>,
-        payload: Any?,
-        baseUrl: String,
-    ): List<RawStream> {
-        if (streams.isEmpty() || payload == null) return streams
-        val tracks = SubtitleKit.fromJson(payload, baseUrl)
-        if (tracks.isEmpty()) return streams
-        return streams.map { it.copy(subtitles = SubtitleKit.merge(it.subtitles, tracks)) }
-    }
-
-    private suspend fun resolveSubtitleEndpoints(
-        streams: List<RawStream>,
-        roots: List<Any?>,
-        baseUrl: String,
-        headers: Map<String, String> = emptyMap(),
-    ): List<RawStream> {
-        if (streams.isEmpty() || roots.isEmpty()) return streams
-        val (cleaned, endpoints) = SubtitleKit.splitSubtitleEndpoints(roots)
-        val direct = withJsonSubtitles(streams, org.json.JSONArray().apply { cleaned.forEach { put(it) } }, baseUrl)
-        if (endpoints.isEmpty()) return direct
-        val fetched = mutableListOf<Any>()
-        for (rawUrl in endpoints.distinct().take(2)) {
-            val url = ManifestKit.resolveUrl(baseUrl, rawUrl)
-            val text = withTimeoutOrNull(6_000L) {
-                catching { app.get(url, timeout = 6, headers = headers).text }.getOrNull()
-            } ?: continue
-            val parsed = catching { org.json.JSONArray(text) }.getOrNull()
-                ?: catching { org.json.JSONObject(text) }.getOrNull() ?: continue
-            fetched += parsed
-        }
-        if (fetched.isEmpty()) return direct
-        return withJsonSubtitles(direct, org.json.JSONArray().apply { fetched.forEach { put(it) } }, baseUrl)
-    }
 
     internal fun speedRankMs(fetchMs: Long?, tagLabel: String): Double {
         if (fetchMs == null) return Double.MAX_VALUE
@@ -748,10 +692,6 @@ object StreamEngine {
         return fetchMs / boost
     }
 
-    fun passesQualityFloor(isAdaptive: Boolean, height: Int): Boolean {
-        if (height <= 0) return true
-        return height >= 720
-    }
 
 
     internal suspend fun resolveOne(
@@ -1232,35 +1172,6 @@ object StreamEngine {
     private const val PROBE_ANIME_MOVIE2_TMDB_ID = 372058
     private const val PROBE_ANIME_SERIES_TMDB_ID = 31911
 
-    private fun hexToBytes(hex: String): ByteArray {
-        val out = ByteArray(hex.length / 2)
-        for (i in out.indices) {
-            out[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
-        }
-        return out
-    }
-
-    private val BASE64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-
-    private fun base64Url(bytes: ByteArray): String {
-        val out = StringBuilder((bytes.size + 2) / 3 * 4)
-        var i = 0
-        while (i < bytes.size) {
-            val b0 = bytes[i].toInt() and 0xFF
-            val has1 = i + 1 < bytes.size
-            val has2 = i + 2 < bytes.size
-            val b1 = if (has1) bytes[i + 1].toInt() and 0xFF else 0
-            val b2 = if (has2) bytes[i + 2].toInt() and 0xFF else 0
-            out.append(BASE64_URL_ALPHABET[b0 ushr 2])
-            out.append(BASE64_URL_ALPHABET[((b0 and 0x03) shl 4) or (b1 ushr 4)])
-            if (!has1) break
-            out.append(BASE64_URL_ALPHABET[((b1 and 0x0F) shl 2) or (b2 ushr 6)])
-            if (!has2) break
-            out.append(BASE64_URL_ALPHABET[b2 and 0x3F])
-            i += 3
-        }
-        return out.toString()
-    }
 
     private fun vidlinkHeaders(mediaPageUrl: String): Map<String, String> = mapOf(
         "User-Agent" to HttpKit.userAgent,
@@ -2879,16 +2790,6 @@ object StreamEngine {
             .takeIf { it.startsWith("http") }
     }
 
-    private suspend fun fetchText(
-        url: String,
-        referer: String? = null,
-        timeoutSec: Long = 10,
-        headers: Map<String, String> = emptyMap(),
-    ): String? = withTimeoutOrNull(timeoutSec * 1000L) {
-        catching {
-            app.get(url, timeout = timeoutSec, headers = okHeaders(referer) + headers).text
-        }.getOrNull()
-    }
 
     internal fun pixeldrainDirect(url: String): String? {
         val m = PIXELDRAIN_PAGE.find(url) ?: return null
@@ -3475,9 +3376,6 @@ object StreamEngine {
         return out.keys.toList()
     }
 
-    private fun htmlLooksLikeChallenge(html: String): Boolean =
-        html.contains("cf-chl", true) || html.contains("Just a moment", true) ||
-            html.contains("Enable JavaScript", true) && html.length < 20_000
 
     private suspend fun resolveLinkIndex(
         spec: ServerSpec,
@@ -4092,20 +3990,6 @@ object StreamEngine {
         if (hits.isNotEmpty()) searchHitsCache[key] = hits to System.currentTimeMillis()
     }
 
-    /** Runs [body] over [items] in small chunks, returning the first non-null result. */
-    private suspend fun firstSuccessParallel(
-        items: List<String>,
-        limit: Int = 2,
-        body: suspend (String) -> List<RawStream>?,
-    ): List<RawStream>? =
-        if (items.isEmpty()) null
-        else coroutineScope {
-            items.chunked(limit).firstNotNullOfOrNull { chunk ->
-                chunk.map { item -> async { runCatching { body(item) }.getOrNull() } }
-                    .awaitAll()
-                    .firstNotNullOfOrNull { it }
-            }
-        }
 
     internal fun fslIsLanding(html: String): Boolean =
         html.contains("qikly.pro/host") || html.contains("id=\"stx\"")
@@ -6057,29 +5941,6 @@ object StreamEngine {
         return out
     }
 
-    private fun extractBalancedJson(text: String, start: Int): String? {
-        if (start >= text.length || text[start] != '{') return null
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for (i in start until text.length) {
-            val c = text[i]
-            if (escaped) { escaped = false; continue }
-            if (inString) {
-                when (c) {
-                    '\\' -> escaped = true
-                    '"' -> inString = false
-                }
-                continue
-            }
-            when (c) {
-                '"' -> inString = true
-                '{' -> depth++
-                '}' -> { depth--; if (depth == 0) return text.substring(start, i + 1) }
-            }
-        }
-        return null
-    }
 
     private suspend fun resolveEzvidapi(
         spec: ServerSpec,
@@ -6304,23 +6165,6 @@ object StreamEngine {
         return relUrl(baseUrl, src).takeIf { it.startsWith("http") }
     }
 
-    private fun relUrl(base: String, path: String): String = ManifestKit.resolveUrl(base, path)
-
-    private fun okHeaders(referer: String? = null): Map<String, String> {
-        val h = LinkedHashMap<String, String>()
-        h["User-Agent"] = HttpKit.userAgent
-        if (!referer.isNullOrBlank()) h["Referer"] = referer
-        return h
-    }
-
-    private fun namesOf(obj: org.json.JSONObject): String =
-        obj.names()?.let { n ->
-            (0 until n.length()).joinToString(",") { key -> sanitizeToken(n.optString(key)) }
-        } ?: "none"
-
-    private fun safeSnippet(text: String): String = sanitizeToken(text).take(40)
-
-    private fun sanitizeToken(s: String): String = s.filterNot { it.isISOControl() }.take(64)
 
     private val lastFarmProbeAt = java.util.concurrent.atomic.AtomicLong(0L)
     private const val FARM_REPROBE_COOLDOWN_MS = 15_000L
