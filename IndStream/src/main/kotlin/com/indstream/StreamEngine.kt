@@ -4436,6 +4436,7 @@ object StreamEngine {
     @Volatile
     private var animeCatalog = ANIME_CATALOGS.first()
     private const val ANIME_PLAYER = "https://play.zephyrix.org"
+    private const val RAVOK_PLAYER = "https://ravok.buzz"
     private const val ANIME_INDEX = "https://hianime.at"
     private const val ANIME_EMBED = "ZokoAnime"
     private const val ANIME_EMBED_REFERER = "https://zokoanime.video/"
@@ -4462,6 +4463,7 @@ object StreamEngine {
     private val ANIME_POST_ATTR = Regex("""data-post="(\d+)"""")
     private val ANIME_LI_POST_ATTR = Regex("""id="post-(\d+)"""")
     private val ANIME_PLAYER_RE = Regex("""play\.zephyrix\.org/video/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+    private val ANIME_RAVOK_RE = Regex("""ravok\.[a-z]+/video/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
     private val ANIME_ABYSS_DATA_RE = Regex("""player\.php\?data=([^"'&\s]+)""", RegexOption.IGNORE_CASE)
     private val ANIME_ABYSS_HOST_RE = Regex("""abyss(?:player)?\.(?:com|to)""", RegexOption.IGNORE_CASE)
 
@@ -4560,8 +4562,13 @@ object StreamEngine {
     internal fun animePlayerId(html: String): String? =
         ANIME_PLAYER_RE.find(html)?.groupValues?.get(1)
 
-    internal fun animeAbyssLinks(html: String): List<AnimeAbyssLink> {
-        val encoded = ANIME_ABYSS_DATA_RE.find(html)?.groupValues?.get(1) ?: return emptyList()
+    internal fun animeAbyssLinks(html: String): List<AnimeAbyssLink> =
+        ANIME_ABYSS_DATA_RE.findAll(html)
+            .flatMap { match -> animeAbyssData(match.groupValues[1]).asSequence() }
+            .distinctBy { it.url }
+            .toList()
+
+    private fun animeAbyssData(encoded: String): List<AnimeAbyssLink> {
         val decoded = runCatching { java.net.URLDecoder.decode(encoded, "UTF-8") }
             .getOrDefault(encoded)
             .replace(' ', '+')
@@ -4574,10 +4581,12 @@ object StreamEngine {
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val url = item.optString("link").trim()
             if (!ANIME_ABYSS_HOST_RE.containsMatchIn(url)) return@mapNotNull null
-            val language = item.optString("language").trim()
-            AnimeAbyssLink(language, url)
+            AnimeAbyssLink(item.optString("language").trim(), url)
         }
     }
+
+    internal fun animeRavokId(html: String): String? =
+        ANIME_RAVOK_RE.find(html)?.groupValues?.get(1)
 
     internal suspend fun findAnimeEpisode(
         seriesHtml: String,
@@ -4701,17 +4710,20 @@ object StreamEngine {
         return null
     }
 
-    private suspend fun animePlayerStream(playerId: String): String? = try {
+    private suspend fun animePlayerStream(playerId: String): String? =
+        resolvePlayerApi(ANIME_PLAYER, playerId, animeCatalogReferer())
+
+    internal suspend fun resolvePlayerApi(origin: String, playerId: String, referer: String): String? = try {
         val body = app.post(
-            "$ANIME_PLAYER/player/index.php?data=$playerId&do=getVideo",
+            "$origin/player/index.php?data=$playerId&do=getVideo",
             timeout = 15,
             headers = mapOf(
                 "User-Agent" to HttpKit.userAgent,
                 "X-Requested-With" to "XMLHttpRequest",
-                "Origin" to ANIME_PLAYER,
-                "Referer" to animeCatalogReferer(),
+                "Origin" to origin,
+                "Referer" to referer,
             ),
-            data = mapOf("hash" to playerId, "r" to animeCatalogReferer()),
+            data = mapOf("hash" to playerId, "r" to referer),
         ).text
         val json = org.json.JSONObject(body)
         json.optString("securedLink").takeIf { it.isNotBlank() }
@@ -4719,7 +4731,7 @@ object StreamEngine {
     } catch (c: kotlinx.coroutines.CancellationException) {
         throw c
     } catch (e: Exception) {
-        Log.w("IndStream", "anime player failed: ${e.message}")
+        Log.w("IndStream", "player API failed: ${e.message}")
         null
     }
 
@@ -4891,20 +4903,17 @@ object StreamEngine {
         val pageHtml = if (pageUrl == hit.url) seriesHtml else fetchAnimePage(pageUrl)
             ?: throw CleanMissException("episode fetch failed: ${pageUrl.take(90)}")
         val out = ArrayList<RawStream>()
-        for (link in animeAbyssLinks(pageHtml)) {
-            val resolved = AbyssProxy.resolve(link.url) ?: continue
-            if (resolved.height in 1..719) continue
-            val audio = LinkNaming.languageLabel(link.language)
-            out += RawStream(
-                serverId = spec.id, serverName = "${spec.name} Abyss",
-                url = resolved.url, isM3u8 = false,
-                qualityHint = resolved.height,
-                audioPriority = animeAudioPriority(audio),
-                audioLabel = audio,
-                mediaLabel = title,
-                verified = true,
-            )
+        val abyssLinks = animeAbyssLinks(pageHtml)
+        val abyssStreams = coroutineScope {
+            val gate = Semaphore(5)
+            abyssLinks.map { link ->
+                async {
+                    gate.withPermit { animeAbyssStream(spec, link, title) }
+                }
+            }.awaitAll().filterNotNull()
         }
+        out += abyssStreams
+        animeRavokStream(spec, pageHtml, title)?.let { out += it }
         val playerId = animePlayerId(pageHtml)
         if (playerId != null) {
             val masterUrl = animePlayerStream(playerId)
@@ -4920,12 +4929,57 @@ object StreamEngine {
                         audioPriority = animeAudioPriority(label),
                         audioLabel = label,
                         extraHeaders = mapOf("Referer" to playReferer),
+                        requiresBridge = true,
                     )
                 }
             }
         }
         if (out.isEmpty()) throw CleanMissException("no playable server on ${pageUrl.take(90)}")
         return out.distinctBy { it.url }
+    }
+
+    private suspend fun animeAbyssStream(
+        spec: ServerSpec,
+        link: AnimeAbyssLink,
+        title: String,
+    ): RawStream? {
+        val resolved = AbyssProxy.resolve(link.url) ?: return null
+        if (resolved.height in 1..719) return null
+        val audio = LinkNaming.languageLabel(link.language)
+        return RawStream(
+            serverId = spec.id, serverName = "${spec.name} Abyss",
+            url = resolved.url, isM3u8 = false,
+            qualityHint = resolved.height,
+            audioPriority = animeAudioPriority(audio),
+            audioLabel = audio,
+            mediaLabel = title,
+            verified = true,
+        )
+    }
+
+    private suspend fun animeRavokStream(
+        spec: ServerSpec,
+        pageHtml: String,
+        title: String,
+    ): RawStream? {
+        val playerId = animeRavokId(pageHtml) ?: return null
+        val masterUrl = resolvePlayerApi(RAVOK_PLAYER, playerId, "$RAVOK_PLAYER/") ?: return null
+        val (label, height) = probeAudioHeight(masterUrl, "$RAVOK_PLAYER/")
+        if (height in 1..719) return null
+        return RawStream(
+            serverId = spec.id, serverName = "${spec.name} playX",
+            url = masterUrl, isM3u8 = true,
+            referer = "$RAVOK_PLAYER/",
+            qualityHint = height,
+            audioPriority = animeAudioPriority(label),
+            audioLabel = label,
+            mediaLabel = title,
+            extraHeaders = mapOf(
+                "Referer" to "$RAVOK_PLAYER/",
+                "Origin" to RAVOK_PLAYER,
+            ),
+            requiresBridge = true,
+        )
     }
 
     private fun animeAudioPriority(label: String): Int = when {

@@ -228,4 +228,28 @@ class AnimeWorldTest {
         val encoded = java.util.Base64.getEncoder().encodeToString(payload.toByteArray())
         assertTrue(StreamEngine.animeAbyssLinks("""<iframe src="player.php?data=$encoded"></iframe>""").isEmpty())
     }
+
+    @Test
+    fun animeWorld_abyssLinksReadEveryPlayerFrame() {
+        val first = java.util.Base64.getEncoder().encodeToString(
+            """[{"language":"Hindi","link":"https://player.abyssplayer.com/one"}]""".toByteArray(),
+        )
+        val second = java.util.Base64.getEncoder().encodeToString(
+            """[{"language":"English","link":"https://player.abyssplayer.com/two"}]""".toByteArray(),
+        )
+        val html = """
+            <iframe src="https://animesalt.cx/player.php?data=$first"></iframe>
+            <iframe src="https://animesalt.cx/player.php?data=$second"></iframe>
+        """.trimIndent()
+        assertEquals(listOf("Hindi", "English"), StreamEngine.animeAbyssLinks(html).map { it.language })
+    }
+
+    @Test
+    fun animeWorld_ravokPlayerId() {
+        assertEquals(
+            "ec23187ecc4e0c6eb40cd187db4a865c",
+            StreamEngine.animeRavokId("""<iframe src="https://ravok.buzz/video/ec23187ecc4e0c6eb40cd187db4a865c"></iframe>"""),
+        )
+        assertNull(StreamEngine.animeRavokId("""<iframe src="https://animesalt.cx/"></iframe>"""))
+    }
 }

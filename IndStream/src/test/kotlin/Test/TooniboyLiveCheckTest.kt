@@ -26,6 +26,10 @@ class TooniboyLiveCheckTest {
         }
         assertTrue(out.isNotEmpty(), "tooniboy must resolve a playable Naruto episode")
         assertTrue(out.all { it.url.startsWith("http") })
+        assertTrue(out.any { it.serverName.contains("Abyss") }, "Abyss mirror must be visible")
+        assertTrue(out.any { it.serverName.contains("Vidmoly") }, "Vidmoly mirror must be visible")
+        assertTrue(out.any { it.serverName.contains("Ravok") }, "Ravok mirror must be visible")
+        assertTrue(out.map { it.serverName }.distinct().size >= 2)
         assertTrue(out.all {
             it.url.startsWith("http://127.0.0.1:") ||
                 PlaybackHeaders.header(it.extraHeaders, "Origin") != null

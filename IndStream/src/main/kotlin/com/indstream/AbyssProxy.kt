@@ -29,7 +29,8 @@ object AbyssProxy {
     private const val HOST = "127.0.0.1"
     private const val CHUNK = 0x200000L
     private const val CACHE_PARTS = 6
-    private const val MAX_ENTRIES = 32
+    private const val MAX_ENTRIES = 128
+    private const val MAX_RESOLVED = 64
     private const val UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
     private const val REFERER = "https://abyssplayer.com/"
@@ -49,6 +50,10 @@ object AbyssProxy {
     }
 
     private val sources = ConcurrentHashMap<String, Source>()
+    private val resolved = object : LinkedHashMap<String, Stream>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Stream>?): Boolean =
+            size > MAX_RESOLVED
+    }
     private val cache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean =
             size > CACHE_PARTS
@@ -71,6 +76,7 @@ object AbyssProxy {
     }
 
     suspend fun resolve(embedUrl: String): Stream? = withContext(Dispatchers.IO) {
+        synchronized(cacheLock) { resolved[embedUrl] }?.let { return@withContext it }
         val page = withTimeoutOrNull(12_000L) {
             runCatching {
                 app.get(embedUrl, timeout = 12, headers = pageHeaders()).text
@@ -79,10 +85,11 @@ object AbyssProxy {
         val encrypted = Regex("""const\s+datas\s*=\s*"([^"]*)"""").find(page)?.groupValues?.get(1)
             ?: return@withContext null
         val source = parseDatas(encrypted) ?: return@withContext null
-        val first = fetchChunk(source, 0) ?: return@withContext null
-        if (!hasFtyp(first)) return@withContext null
+        if (!probeChunk(source)) return@withContext null
         val local = register(source) ?: return@withContext null
-        Stream(local, source.height)
+        Stream(local, source.height).also { stream ->
+            synchronized(cacheLock) { resolved[embedUrl] = stream }
+        }
     }
 
     internal fun parseDatas(encoded: String): Source? = runCatching {
@@ -174,6 +181,24 @@ object AbyssProxy {
         "Referer" to REFERER,
         "Origin" to ORIGIN,
     )
+
+    private fun probeChunk(source: Source): Boolean {
+        val url = chunkUrl(source, 0)
+        repeat(2) {
+            val ok = runCatching {
+                val request = Request.Builder().url(url).apply {
+                    mediaHeaders().forEach { (key, value) -> header(key, value) }
+                    header("Accept-Encoding", "identity")
+                    header("Range", "bytes=0-11")
+                }.build()
+                client.newCall(request).execute().use { response ->
+                    response.isSuccessful && hasFtyp(response.body.bytes())
+                }
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
 
     private fun fetchChunk(source: Source, index: Long): ByteArray? {
         val cacheKey = "${source.key}:$index"
