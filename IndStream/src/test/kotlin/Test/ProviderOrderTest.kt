@@ -9,11 +9,17 @@ import kotlin.test.assertTrue
 
 class ProviderOrderTest {
 
+    private val expectedTop = listOf(
+        "moviebox", "vidbolt", "vidy", "tooniboy", "gdmirror", "cineverse",
+        "vidly", "vidrift", "vidlink", "netmirror", "bingr", "atlantic",
+        "multimovies", "movy", "4khdhub", "bollyflix",
+    )
+
     @Test
-    fun defaultOrderStartsWithTooniboy() {
+    fun defaultOrderMatchesRequestedPriority() {
         val order = Settings.defaultProviderPriorityOrder()
-        assertEquals("tooniboy", order.first())
-        assertEquals("tooniboy", ServerFarm.allServers.first().id)
+        assertEquals(expectedTop, order.take(expectedTop.size))
+        assertEquals(order, ServerFarm.allServers.map { it.id })
     }
 
     @Test
@@ -30,10 +36,10 @@ class ProviderOrderTest {
     }
 
     @Test
-    fun migrationPromotesTooniboyWithoutLosingOrder() {
-        val order = listOf("vidlink", "multimovies", "tooniboy", "vidsrc")
-        val promoted = Settings.promoteProviderFirst(order, "tooniboy")
-        assertEquals(listOf("tooniboy", "vidlink", "multimovies", "vidsrc"), promoted)
+    fun migrationPromotesDefaultProviderWithoutLosingOrder() {
+        val order = listOf("vidlink", "multimovies", "moviebox", "vidsrc")
+        val promoted = Settings.promoteProviderFirst(order, "moviebox")
+        assertEquals(listOf("moviebox", "vidlink", "multimovies", "vidsrc"), promoted)
         assertEquals(order, Settings.promoteProviderFirst(order, "missing"))
     }
 }

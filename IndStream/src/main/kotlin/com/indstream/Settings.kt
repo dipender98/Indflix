@@ -606,9 +606,9 @@ object Settings {
     }
 
     const val PRIORITY_AUTO = "auto"
-    const val PRIORITY_DEFAULT = "tooniboy"
+    const val PRIORITY_DEFAULT = "moviebox"
     private const val PRIORITY_LAYOUT = "provider_priority_layout"
-    private const val PRIORITY_LAYOUT_VERSION = 4
+    private const val PRIORITY_LAYOUT_VERSION = 5
 
     @Volatile
     private var providerPriorityOrderCached: List<String>? = null
@@ -635,17 +635,7 @@ object Settings {
         return migrated
     }
 
-    fun defaultProviderPriorityOrder(): List<String> {
-        val valid = ServerFarm.allServers.map { it.id }
-        return moveMultiMoviesToMiddle((listOf(PRIORITY_DEFAULT) + valid).distinct().filter { it in valid })
-    }
-
-    private fun moveMultiMoviesToMiddle(order: List<String>): List<String> {
-        if ("multimovies" !in order) return order
-        val without = order.filter { it != "multimovies" }
-        val middle = without.size / 2
-        return (without.take(middle) + "multimovies" + without.drop(middle)).distinct()
-    }
+    fun defaultProviderPriorityOrder(): List<String> = ServerFarm.allServers.map { it.id }
 
     internal fun promoteProviderFirst(order: List<String>, id: String): List<String> {
         if (id !in order) return order
@@ -657,7 +647,7 @@ object Settings {
         order: List<String>,
     ): List<String> {
         if (prefs.getInt(PRIORITY_LAYOUT, 0) >= PRIORITY_LAYOUT_VERSION) return order
-        val migrated = promoteProviderFirst(moveMultiMoviesToMiddle(order), PRIORITY_DEFAULT)
+        val migrated = defaultProviderPriorityOrder()
         runCatching {
             prefs.edit()
                 .putString(PROVIDER_PRIORITY_ORDER, migrated.joinToString(","))

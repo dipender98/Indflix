@@ -21,7 +21,10 @@ object Tooniboy {
     private const val REFERER = "$BASE/"
     private const val CLOUDY = "https://cloudy.upns.one"
 
-    private val EMBED = Regex("""data-src=["']((?:https?:)?//[^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val EMBED = Regex(
+        """(?:data-src|data-lazy-src|data-url|data-player|data-embed|data-video)=["']((?:https?:)?//[^"']+)["']""",
+        RegexOption.IGNORE_CASE,
+    )
     private val IFRAME = Regex("""<iframe[^>]+src=["']((?:https?:)?//[^"']+)["']""", RegexOption.IGNORE_CASE)
     private val VIDMOLY_SOURCE = Regex(
         """sources\s*:\s*\[\s*\{\s*file\s*:\s*['"]([^'"]+)['"]""",
@@ -73,7 +76,7 @@ object Tooniboy {
         val embeds = parseEmbeds(page.text)
         if (embeds.isEmpty()) return emptyList()
 
-        val deadline = System.currentTimeMillis() + 40_000L
+        val deadline = System.currentTimeMillis() + 42_000L
         val resolved = coroutineScope {
             val gate = Semaphore(8)
             embeds.map { it to embedPriority(it) }
@@ -82,7 +85,11 @@ object Tooniboy {
                     async {
                         gate.withPermit {
                             if (System.currentTimeMillis() >= deadline) return@withPermit emptyList()
-                            val timeout = if (priority >= 6) 8_000L else 20_000L
+                            val timeout = when {
+                                priority >= 6 -> 8_000L
+                                priority == 4 -> 30_000L
+                                else -> 20_000L
+                            }
                             withTimeoutOrNull(timeout) {
                                 try {
                                     resolveEmbed(spec, embed, title)

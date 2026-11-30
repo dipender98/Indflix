@@ -14,14 +14,16 @@ import kotlin.test.assertTrue
 class TooniboyTest {
 
     @Test
-    fun registry_isFirstAndAnimeOnly() {
+    fun registry_isFourthAndAnimeOnly() {
         val first = ServerFarm.allServers.first()
-        assertEquals("tooniboy", first.id)
-        assertEquals("Tooniboy", first.name)
-        assertTrue(first.animeOnly)
-        assertEquals("https://tooniboy.xyz/", first.referer)
-        assertTrue(first.movieUrl.startsWith("https://tooniboy.xyz/home"))
-        assertTrue(first.tvUrl.startsWith("https://tooniboy.xyz/home"))
+        assertEquals("moviebox", first.id)
+        val tooniboy = ServerFarm.allServers.first { it.id == "tooniboy" }
+        assertEquals(3, ServerFarm.allServers.indexOf(tooniboy))
+        assertEquals("Tooniboy", tooniboy.name)
+        assertTrue(tooniboy.animeOnly)
+        assertEquals("https://tooniboy.xyz/", tooniboy.referer)
+        assertTrue(tooniboy.movieUrl.startsWith("https://tooniboy.xyz/home"))
+        assertTrue(tooniboy.tvUrl.startsWith("https://tooniboy.xyz/home"))
     }
 
     @Test
@@ -59,6 +61,10 @@ class TooniboyTest {
         assertEquals(
             listOf("https://vidmoly.net/embed-c.html"),
             Tooniboy.parseEmbeds("""<div data-src="//vidmoly.net/embed-c.html"></div>"""),
+        )
+        assertEquals(
+            listOf("https://abyssplayer.com/lazy"),
+            Tooniboy.parseEmbeds("""<div data-lazy-src="https://abyssplayer.com/lazy"></div>"""),
         )
         assertEquals(0, Tooniboy.embedPriority("https://vidmoly.net/embed-b.html"))
         assertEquals(1, Tooniboy.embedPriority("https://cloudy.upns.one/#token"))
