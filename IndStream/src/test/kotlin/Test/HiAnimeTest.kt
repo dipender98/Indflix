@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.AnimeKit
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.StreamEngine
@@ -48,23 +50,23 @@ class HiAnimeTest {
 
     @Test
     fun hiAnime_parseRows_readsIdFromSlug() {
-        val rows = StreamEngine.parseAnimeRows(searchHtml)
+        val rows = AnimeKit.parseAnimeRows(searchHtml)
         assertEquals(2, rows.size)
         assertEquals("1335", rows[0].id)
         assertEquals("Naruto", rows[0].title)
         assertEquals("TV", rows[0].kind)
         assertEquals("886", rows[1].id)
         assertEquals("MOVIE", rows[1].kind)
-        assertTrue(StreamEngine.parseAnimeRows("<html>empty</html>").isEmpty())
+        assertTrue(AnimeKit.parseAnimeRows("<html>empty</html>").isEmpty())
     }
 
     @Test
     fun hiAnime_pickRow_prefersMediaKind() {
-        val rows = StreamEngine.parseAnimeRows(searchHtml)
-        assertEquals("1335", StreamEngine.pickAnimeRow(rows, "Naruto", movie = false)?.id)
-        assertEquals("886", StreamEngine.pickAnimeRow(rows, "The Last: Naruto the Movie", movie = true)?.id)
-        assertNull(StreamEngine.pickAnimeRow(emptyList(), "Naruto", movie = true))
-        assertNull(StreamEngine.pickAnimeRow(rows, "One Piece", movie = false))
+        val rows = AnimeKit.parseAnimeRows(searchHtml)
+        assertEquals("1335", AnimeKit.pickAnimeRow(rows, "Naruto", movie = false)?.id)
+        assertEquals("886", AnimeKit.pickAnimeRow(rows, "The Last: Naruto the Movie", movie = true)?.id)
+        assertNull(AnimeKit.pickAnimeRow(emptyList(), "Naruto", movie = true))
+        assertNull(AnimeKit.pickAnimeRow(rows, "One Piece", movie = false))
     }
 
     @Test
@@ -73,8 +75,8 @@ class HiAnimeTest {
             <a title="Episode 1" class="ssl-item ep-item" data-number="1" data-id="22676" href="https://hianime.at/watch/naruto-1335?ep=22676"></a>
             <a title="Episode 2" class="ssl-item ep-item" data-number="2" data-id="22677" href="https://hianime.at/watch/naruto-1335?ep=22677"></a>
         """.trimIndent()
-        assertEquals(listOf(1 to "22676", 2 to "22677"), StreamEngine.parseAnimeEpisodes(html))
-        assertTrue(StreamEngine.parseAnimeEpisodes("<div>none</div>").isEmpty())
+        assertEquals(listOf(1 to "22676", 2 to "22677"), AnimeKit.parseAnimeEpisodes(html))
+        assertTrue(AnimeKit.parseAnimeEpisodes("<div>none</div>").isEmpty())
     }
 
     @Test
@@ -91,32 +93,32 @@ class HiAnimeTest {
                 </div>
             </div>
         """.trimIndent()
-        val servers = StreamEngine.parseAnimeServers(html)
+        val servers = AnimeKit.parseAnimeServers(html)
         assertEquals(2, servers.size)
         assertEquals("ZokoAnime", servers[0].name)
         assertEquals("sub", servers[0].type)
         assertEquals("https://zokoanime.video/stream/mal/20/1/sub", servers[0].url)
         assertEquals("https://megaplay.buzz/stream/s-2/12352/sub?s=tcdn", servers[1].url)
-        assertNull(StreamEngine.decodeAnimeHash("!!!not-base64!!!"))
-        assertNull(StreamEngine.decodeAnimeHash("bm90LWEtdXJs"))
+        assertNull(AnimeKit.decodeAnimeHash("!!!not-base64!!!"))
+        assertNull(AnimeKit.decodeAnimeHash("bm90LWEtdXJs"))
     }
 
     @Test
     fun hiAnime_xorDecode_liveVector() {
         val json = """{"download_url":"/download/mal/20/1/sub","src":"https://hls.dramahot.top/p/x/y/master.m3u8","subtitles":[{"lang":"en"}]}"""
-        val blob = StreamEngine.xorEncode(json)
-        assertEquals(json, StreamEngine.xorDecode(blob))
-        val cfg = StreamEngine.animePlayerConfig(blob)
+        val blob = AnimeKit.xorEncode(json)
+        assertEquals(json, AnimeKit.xorDecode(blob))
+        val cfg = AnimeKit.animePlayerConfig(blob)
         assertNotNull(cfg)
         assertEquals("https://hls.dramahot.top/p/x/y/master.m3u8", cfg.optString("src"))
-        assertNull(StreamEngine.xorDecode("!!!not-base64!!!"))
-        assertNull(StreamEngine.xorDecode(blob, key = ""))
+        assertNull(AnimeKit.xorDecode("!!!not-base64!!!"))
+        assertNull(AnimeKit.xorDecode(blob, key = ""))
     }
 
     @Test
     fun hiAnime_playerBlob_extractsWindowP() {
         val page = """<script>window.__P="FFYFBAJDCQIDATtY";</script>"""
-        assertEquals("FFYFBAJDCQIDATtY", StreamEngine.animePlayerBlob(page))
-        assertNull(StreamEngine.animePlayerBlob("<html>no blob</html>"))
+        assertEquals("FFYFBAJDCQIDATtY", AnimeKit.animePlayerBlob(page))
+        assertNull(AnimeKit.animePlayerBlob("<html>no blob</html>"))
     }
 }

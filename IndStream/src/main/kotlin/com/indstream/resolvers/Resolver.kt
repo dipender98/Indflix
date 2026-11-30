@@ -52,6 +52,9 @@ object ResolverRegistry {
         register(CineverseResolver)
         register(VidLinkResolver)
         register(NetMirrorResolver)
+        register(AnimeWorldResolver)
+        register(HiAnimeResolver)
+        register(MovieBoxResolver)
     }
 
     fun register(resolver: ProviderResolver) {

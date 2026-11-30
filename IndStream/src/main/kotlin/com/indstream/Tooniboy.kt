@@ -1,4 +1,5 @@
 package com.indstream
+import com.indstream.AnimeKit
 import com.indstream.resolvers.GdMirrorResolver
 import com.indstream.manifestAudioLabel
 
@@ -171,7 +172,7 @@ object Tooniboy {
             ?.first
 
     private suspend fun findEpisode(detail: String, detailUrl: String, season: Int, episode: Int): String? {
-        val found = StreamEngine.findAnimeEpisode(detail, season, episode) { number ->
+        val found = AnimeKit.findAnimeEpisode(detail, season, episode) { number ->
             fetchPage("${detailUrl.trimEnd('/')}/season/$number", htmlHeaders(detailUrl))?.text
         } ?: return null
         return ManifestKit.resolveUrl(detailUrl, found)
@@ -316,7 +317,7 @@ object Tooniboy {
         val code = embed.substringAfter("/video/", "").substringBefore('?').trim()
             .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: return null
         val origin = PlaybackHeaders.originOf(embed) ?: return null
-        val masterUrl = StreamEngine.resolvePlayerApi(origin, code, "$origin/") ?: return null
+        val masterUrl = AnimeKit.resolvePlayerApi(origin, code, "$origin/") ?: return null
         return streamFromDirect(spec, "$origin/", masterUrl, title, "Ravok", origin)
     }
 

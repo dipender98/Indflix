@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.resolvers.MovieBoxResolver
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.StreamEngine
@@ -26,13 +28,13 @@ class MovieBoxTest {
 
     @Test
     fun moviebox_rejectionClass() {
-        assertTrue(!StreamEngine.movieboxAuthRejected(429, "429"))
-        assertTrue(!StreamEngine.movieboxAuthRejected(429, "0"))
-        assertTrue(!StreamEngine.movieboxAuthRejected(200, "0"))
-        assertTrue(StreamEngine.movieboxAuthRejected(401, "0"))
-        assertTrue(StreamEngine.movieboxAuthRejected(403, "0"))
-        assertTrue(StreamEngine.movieboxAuthRejected(200, "400"))
-        assertTrue(StreamEngine.movieboxAuthRejected(400, "400"))
+        assertTrue(!MovieBoxResolver.movieboxAuthRejected(429, "429"))
+        assertTrue(!MovieBoxResolver.movieboxAuthRejected(429, "0"))
+        assertTrue(!MovieBoxResolver.movieboxAuthRejected(200, "0"))
+        assertTrue(MovieBoxResolver.movieboxAuthRejected(401, "0"))
+        assertTrue(MovieBoxResolver.movieboxAuthRejected(403, "0"))
+        assertTrue(MovieBoxResolver.movieboxAuthRejected(200, "400"))
+        assertTrue(MovieBoxResolver.movieboxAuthRejected(400, "400"))
     }
 
     @Test
@@ -46,7 +48,7 @@ class MovieBoxTest {
             "?subjectId=123&se=1&ep=2"
         assertEquals(
             "/wefeed-mobile-bff/subject-api/get?ep=2&se=1&subjectId=123",
-            StreamEngine.movieBoxCanonicalUrl(url),
+            MovieBoxResolver.movieBoxCanonicalUrl(url),
         )
     }
 
@@ -72,7 +74,7 @@ class MovieBoxTest {
             }
             """.trimIndent(),
         )
-        val (streams, subs) = StreamEngine.movieBoxMobileStreams(detail, spec, "Hindi")
+        val (streams, subs) = MovieBoxResolver.movieBoxMobileStreams(detail, spec, "Hindi")
         assertEquals(listOf(720, 2160), streams.map { it.qualityHint })
         assertEquals("Hindi", streams.first().audioLabel)
         assertEquals(4, streams.first().audioPriority)
@@ -97,7 +99,7 @@ class MovieBoxTest {
             }
             """.trimIndent(),
         )
-        val (streams, _) = StreamEngine.movieBoxMobileStreams(detail, spec, "")
+        val (streams, _) = MovieBoxResolver.movieBoxMobileStreams(detail, spec, "")
         assertEquals(2, streams.size)
         assertTrue(streams[0].isM3u8)
         assertTrue(!streams[0].isDash)
@@ -107,33 +109,33 @@ class MovieBoxTest {
 
     @Test
     fun moviebox_mobileStreams_ignoresMissingOrEmptyDetectors() {
-        val empty = StreamEngine.movieBoxMobileStreams(org.json.JSONObject("""{"title":"x"}"""), spec, "")
+        val empty = MovieBoxResolver.movieBoxMobileStreams(org.json.JSONObject("""{"title":"x"}"""), spec, "")
         assertTrue(empty.first.isEmpty())
         assertTrue(empty.second.length() == 0)
     }
 
     @Test
     fun moviebox_cookie_normalizesSeparators() {
-        val got = StreamEngine.cloudFrontCookie(" CloudFront-Policy=aaa ;CloudFront-Signature=bbb;CloudFront-Key-Pair-Id=ccc ")
+        val got = MovieBoxResolver.cloudFrontCookie(" CloudFront-Policy=aaa ;CloudFront-Signature=bbb;CloudFront-Key-Pair-Id=ccc ")
         assertEquals("CloudFront-Policy=aaa; CloudFront-Signature=bbb; CloudFront-Key-Pair-Id=ccc", got)
     }
 
     @Test
     fun moviebox_referer_isAllowedMirror() {
-        assertEquals("https://movieboxonline.net/", StreamEngine.MOVIEBOX_REFERER)
+        assertEquals("https://movieboxonline.net/", MovieBoxResolver.MOVIEBOX_REFERER)
     }
 
     @Test
     fun moviebox_cookie_blankYieldsNull() {
-        assertNull(StreamEngine.cloudFrontCookie(null))
-        assertNull(StreamEngine.cloudFrontCookie("  "))
-        assertNull(StreamEngine.cloudFrontCookie(";;;"))
+        assertNull(MovieBoxResolver.cloudFrontCookie(null))
+        assertNull(MovieBoxResolver.cloudFrontCookie("  "))
+        assertNull(MovieBoxResolver.cloudFrontCookie(";;;"))
     }
 
     @Test
     fun moviebox_noticeUrl_detected() {
-        assertTrue(StreamEngine.isMovieboxNoticeUrl("https://macdn.aoneroom.com/other/notice.mp4"))
-        assertTrue(!StreamEngine.isMovieboxNoticeUrl("https://d111.cloudfront.net/videos/a/index.mpd"))
+        assertTrue(MovieBoxResolver.isMovieboxNoticeUrl("https://macdn.aoneroom.com/other/notice.mp4"))
+        assertTrue(!MovieBoxResolver.isMovieboxNoticeUrl("https://d111.cloudfront.net/videos/a/index.mpd"))
     }
 
     private fun policyCookie(resource: String, unpadded: Boolean = false): String {
@@ -149,7 +151,7 @@ class MovieBoxTest {
         val cookie = policyCookie("https://d111111abcdef8.cloudfront.net/videos/abc123/*")
         assertEquals(
             "https://d111111abcdef8.cloudfront.net/videos/abc123/index.mpd",
-            StreamEngine.dashManifestFromPolicy(cookie),
+            MovieBoxResolver.dashManifestFromPolicy(cookie),
         )
     }
 
@@ -158,22 +160,22 @@ class MovieBoxTest {
         val cookie = policyCookie("https://d111111abcdef8.cloudfront.net/videos/abc123/*", unpadded = true)
         assertEquals(
             "https://d111111abcdef8.cloudfront.net/videos/abc123/index.mpd",
-            StreamEngine.dashManifestFromPolicy(cookie),
+            MovieBoxResolver.dashManifestFromPolicy(cookie),
         )
     }
 
     @Test
     fun moviebox_manifest_garbageYieldsNull() {
-        assertNull(StreamEngine.dashManifestFromPolicy(null))
-        assertNull(StreamEngine.dashManifestFromPolicy("CloudFront-Policy=!!!; CloudFront-Signature=x"))
-        assertNull(StreamEngine.dashManifestFromPolicy("CloudFront-Signature=x; CloudFront-Key-Pair-Id=y"))
+        assertNull(MovieBoxResolver.dashManifestFromPolicy(null))
+        assertNull(MovieBoxResolver.dashManifestFromPolicy("CloudFront-Policy=!!!; CloudFront-Signature=x"))
+        assertNull(MovieBoxResolver.dashManifestFromPolicy("CloudFront-Signature=x; CloudFront-Key-Pair-Id=y"))
     }
 
     @Test
     fun moviebox_base64_pureDecoderRoundTrip() {
         val raw = "hello-policy-123".toByteArray(Charsets.UTF_8)
         val std = java.util.Base64.getEncoder().encodeToString(raw)
-        assertEquals("hello-policy-123", StreamEngine.decodeBase64Standard(std)?.let { String(it, Charsets.UTF_8) })
-        assertNull(StreamEngine.decodeBase64Standard("!!!"))
+        assertEquals("hello-policy-123", MovieBoxResolver.decodeBase64Standard(std)?.let { String(it, Charsets.UTF_8) })
+        assertNull(MovieBoxResolver.decodeBase64Standard("!!!"))
     }
 }
