@@ -1,4 +1,5 @@
 package com.indstream
+import com.indstream.resolvers.GdMirrorResolver
 import com.indstream.manifestAudioLabel
 
 import android.util.Log
@@ -324,7 +325,7 @@ object Tooniboy {
         slug: String,
         title: String,
     ): List<RawStream> =
-        StreamEngine.resolveFileHostSlug(spec, slug, title)
+        GdMirrorResolver.resolveFileHostSlug(spec, slug, title)
             .map {
                 it.copy(
                     requiresBridge = true,

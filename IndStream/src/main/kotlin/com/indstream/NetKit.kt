@@ -95,6 +95,16 @@ internal fun hexToBytes(hex: String): ByteArray {
     return out
 }
 
+private val IMAGE_SEGMENT = Regex("""\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
+
+internal val gdMirrorAdMarker = Regex(
+    """(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|dailytechdiscovery\.cyou)""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun isImageSegment(value: String): Boolean =
+    IMAGE_SEGMENT.containsMatchIn(value) || gdMirrorAdMarker.containsMatchIn(value)
+
 private val BASE64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 internal fun base64Url(bytes: ByteArray): String {
