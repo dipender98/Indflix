@@ -48,6 +48,8 @@ object ResolverRegistry {
         register(GdMirrorResolver)
         register(BingrResolver)
         register(VidriftResolver)
+        register(AtlanticResolver)
+        register(CineverseResolver)
     }
 
     fun register(resolver: ProviderResolver) {

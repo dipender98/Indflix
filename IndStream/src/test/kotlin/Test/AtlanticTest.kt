@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.resolvers.AtlanticResolver
+
 import com.indstream.passesQualityFloor
 
 
@@ -50,16 +52,16 @@ class AtlanticTest {
     @Test
     fun cdnJson_readyUrl() {
         val json = """{"ready":true,"url":"https://cdn.example/play/abc/master.m3u8"}"""
-        assertEquals("https://cdn.example/play/abc/master.m3u8", StreamEngine.atlanticCdnUrl(json))
+        assertEquals("https://cdn.example/play/abc/master.m3u8", AtlanticResolver.atlanticCdnUrl(json))
     }
 
     @Test
     fun cdnJson_rejectsNotReadyAndGarbage() {
-        assertNull(StreamEngine.atlanticCdnUrl("""{"ready":false,"url":"https://cdn.example/x.m3u8"}"""))
-        assertNull(StreamEngine.atlanticCdnUrl("""{"ready":true}"""))
-        assertNull(StreamEngine.atlanticCdnUrl("""{"ready":true,"url":"not-a-url"}"""))
-        assertNull(StreamEngine.atlanticCdnUrl("<html>error</html>"))
-        assertNull(StreamEngine.atlanticCdnUrl(null))
+        assertNull(AtlanticResolver.atlanticCdnUrl("""{"ready":false,"url":"https://cdn.example/x.m3u8"}"""))
+        assertNull(AtlanticResolver.atlanticCdnUrl("""{"ready":true}"""))
+        assertNull(AtlanticResolver.atlanticCdnUrl("""{"ready":true,"url":"not-a-url"}"""))
+        assertNull(AtlanticResolver.atlanticCdnUrl("<html>error</html>"))
+        assertNull(AtlanticResolver.atlanticCdnUrl(null))
     }
 
     @Test
@@ -67,15 +69,15 @@ class AtlanticTest {
         val json = """
             {"sources":{"Moscow":{"label":"AUTO","server":"Moscow","type":"hls","url":"ms_deadbeef"}}}
         """.trimIndent()
-        assertEquals("ms_deadbeef", StreamEngine.atlanticSourceUrl(json))
+        assertEquals("ms_deadbeef", AtlanticResolver.atlanticSourceUrl(json))
     }
 
     @Test
     fun sourceJson_rejectsGarbage() {
-        assertNull(StreamEngine.atlanticSourceUrl("""{"sources":{}}"""))
-        assertNull(StreamEngine.atlanticSourceUrl("""{"sources":{"Moscow":{"url":""}}}"""))
-        assertNull(StreamEngine.atlanticSourceUrl("forbidden"))
-        assertNull(StreamEngine.atlanticSourceUrl(null))
+        assertNull(AtlanticResolver.atlanticSourceUrl("""{"sources":{}}"""))
+        assertNull(AtlanticResolver.atlanticSourceUrl("""{"sources":{"Moscow":{"url":""}}}"""))
+        assertNull(AtlanticResolver.atlanticSourceUrl("forbidden"))
+        assertNull(AtlanticResolver.atlanticSourceUrl(null))
     }
 
     @Test
@@ -84,19 +86,19 @@ class AtlanticTest {
         val payload = "ms_000102030405060708090a0b9ef7f55340ef5d8f95099b6f44dd7dc5f73da7a2094a2b61015a9f08e047f434b6f455497d6cf10a4dc66d5ee812d304af61190813950d"
         assertEquals(
             "https://example.test/stream/master.m3u8",
-            StreamEngine.atlanticDecryptSource(payload),
+            AtlanticResolver.atlanticDecryptSource(payload),
         )
     }
 
     @Test
     fun decrypt_rejectsGarbage() {
-        assertNull(StreamEngine.atlanticDecryptSource("ms_0011"))
-        assertNull(StreamEngine.atlanticDecryptSource("ms_zzzz"))
-        assertNull(StreamEngine.atlanticDecryptSource(""))
-        assertNull(StreamEngine.atlanticDecryptSource(null))
+        assertNull(AtlanticResolver.atlanticDecryptSource("ms_0011"))
+        assertNull(AtlanticResolver.atlanticDecryptSource("ms_zzzz"))
+        assertNull(AtlanticResolver.atlanticDecryptSource(""))
+        assertNull(AtlanticResolver.atlanticDecryptSource(null))
         // Tampered tag must fail authentication.
         val tampered = "ms_000102030405060708090a0b9ef7f55340ef5d8f95099b6f44dd7dc5f73da7a2094a2b61015a9f08e047f434b6f455497d6cf10a4dc66d5ee812d304af61190813950e"
-        assertNull(StreamEngine.atlanticDecryptSource(tampered))
+        assertNull(AtlanticResolver.atlanticDecryptSource(tampered))
     }
 
     @Test

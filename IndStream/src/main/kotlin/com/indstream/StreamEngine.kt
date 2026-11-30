@@ -860,12 +860,6 @@ object StreamEngine {
             Reporting.failServer(spec, "no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
-        if (spec.id == "cineverse") {
-            val result = resolveCineverse(spec, tmdbId, type, season, episode)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "cineverse/modiplay", result.size); return result }
-            Reporting.failServer(spec, "cineverse returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
         if (spec.id == "animeworld") {
             if (type != "movie" && (season <= 0 || episode <= 0)) {
                 Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
@@ -886,17 +880,6 @@ object StreamEngine {
             Reporting.failServer(spec, "hianime returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
             return emptyList()
         }
-        if (spec.id == "atlantic") {
-            if (type != "movie" && (season <= 0 || episode <= 0)) {
-                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
-                return emptyList()
-            }
-            val result = resolveAtlantic(spec, tmdbId, type, season, episode, embedUrl)
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, "atlantic hls", result.size); return result }
-            Reporting.failServer(spec, "atlantic returned no streams (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-
         if (spec.isJsonApi) {
             val result = resolveJsonApi(spec, embedUrl, referer)
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, "json api", result.size); return result }
@@ -1114,139 +1097,6 @@ object StreamEngine {
         "Referer" to mediaPageUrl,
     )
 
-    private const val ATLANTIC_REFERER = "https://atlantic.st/"
-    private const val ATLANTIC_FALLBACK_KEY_HEX =
-        "55060a042823f51a94c296894a58a0db15f3baef807155140983083fa799ef47"
-
-    internal fun atlanticCdnUrl(jsonText: String?): String? {
-        if (jsonText.isNullOrBlank()) return null
-        val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: return null
-        if (!root.optBoolean("ready", false)) return null
-        return root.optString("url").trim().takeIf { it.startsWith("http") }
-    }
-
-    internal fun atlanticSourceUrl(jsonText: String?): String? {
-        if (jsonText.isNullOrBlank()) return null
-        val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: return null
-        val sources = root.optJSONObject("sources")
-        val fromSources = sources?.names()?.let { names ->
-            (0 until names.length()).firstNotNullOfOrNull { i ->
-                sources.optJSONObject(names.optString(i))
-                    ?.optString("url")
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-            }
-        }
-        return fromSources ?: root.optString("url").trim().takeIf { it.startsWith("ms_") }
-    }
-
-    internal fun atlanticDecryptSource(
-        encoded: String?,
-        keyHex: String = ATLANTIC_FALLBACK_KEY_HEX,
-    ): String? {
-        val payload = encoded?.trim()?.removePrefix("ms_")?.takeIf { it.isNotEmpty() } ?: return null
-        val bytes = catching { hexToBytes(payload) }.getOrNull() ?: return null
-        if (bytes.size <= 28) return null
-        return catching {
-            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(
-                javax.crypto.Cipher.DECRYPT_MODE,
-                javax.crypto.spec.SecretKeySpec(hexToBytes(keyHex), "AES"),
-                javax.crypto.spec.GCMParameterSpec(128, bytes.copyOfRange(0, 12)),
-            )
-            String(
-                cipher.doFinal(bytes.copyOfRange(12, bytes.size)),
-                Charsets.UTF_8,
-            ).trim().takeIf { it.startsWith("http") }
-        }.getOrNull()
-    }
-
-    private suspend fun resolveAtlantic(
-        spec: ServerSpec,
-        tmdbId: Int,
-        type: String,
-        season: Int,
-        episode: Int,
-        embedUrl: String,
-    ): List<RawStream> {
-        val headers = mapOf("Referer" to ATLANTIC_REFERER, "User-Agent" to HttpKit.userAgent)
-
-        suspend fun masterStream(url: String, stage: String): RawStream? {
-            val text = withTimeoutOrNull(8_000L) {
-                catching { app.get(url, timeout = 8, headers = headers).text }.getOrNull()
-            }
-            val master = ManifestKit.parseMaster(text, url) ?: run {
-                Log.w("IndStream", "${spec.id}: $stage master unreadable")
-                return null
-            }
-            val height = ManifestKit.bestHeight(master.variants)
-            if (!passesQualityFloor(isAdaptive = true, height = height)) {
-                Log.i("IndStream", "${spec.id}: $stage peak ${ManifestKit.qualityLabel(height)} below floor")
-                return null
-            }
-            Log.d("IndStream", "${spec.id}: $stage ${ManifestKit.qualityLabel(height)} (${master.variants.size} variants)")
-            return RawStream(
-                serverId = spec.id,
-                serverName = spec.name,
-                url = url,
-                isM3u8 = true,
-                referer = ATLANTIC_REFERER,
-                qualityHint = height,
-                audioLabel = ManifestKit.audioLanguageLabel(master).orEmpty(),
-                inlineManifest = text,
-                extraHeaders = headers,
-            )
-        }
-
-        // These networks expose JSON with direct source URLs (hls) plus subtitle tracks.
-        // Try the whole provider list; first usable HLS source wins.
-        val providers = listOf("vidbox", "q62", "amnesty", "shegu", "moscow", "mbox")
-        for (provider in providers) {
-            val base = if (type == "tv")
-                "https://stream.hls.lol/$provider?tmdbId=$tmdbId&type=tv&seasonId=$season&episodeId=$episode"
-            else
-                "https://stream.hls.lol/$provider?tmdbId=$tmdbId&type=movie"
-            val jsonText = withTimeoutOrNull(8_000L) {
-                catching { app.get(base, timeout = 8, headers = headers).text }.getOrNull()
-            } ?: continue
-            val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: continue
-            val sources = root.optJSONObject("sources")
-            var bestUrl: String? = null
-            if (sources != null) {
-                val names = sources.names() ?: continue
-                for (i in 0 until names.length()) {
-                    val o = sources.optJSONObject(names.optString(i)) ?: continue
-                    val u = o.optString("url").takeIf { it.startsWith("http") } ?: continue
-                    val t = o.optString("type")
-                    if (t == "hls") { bestUrl = u; break }
-                    if (bestUrl == null) bestUrl = u
-                }
-            }
-            val url = bestUrl ?: root.optString("url").takeIf { it.startsWith("http") }
-            if (url == null) continue
-            val subs = mutableListOf<SubtitleKit.Track>()
-            root.optJSONArray("subtitles")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val f = o.optString("file").takeIf { it.startsWith("http") } ?: continue
-                    subs += SubtitleKit.Track(o.optString("label").ifBlank { o.optString("language") }, f)
-                }
-            }
-            val stream = masterStream(url, provider)
-            if (stream != null) {
-                return listOf(stream.copy(subtitles = subs))
-            }
-        }
-
-        // Legacy primary/fetchback for older deployments.
-        val primaryJson = withTimeoutOrNull(8_000L) {
-            catching { app.get(embedUrl, timeout = 8, headers = headers).text }.getOrNull()
-        }
-        atlanticCdnUrl(primaryJson)?.let { primary ->
-            masterStream(primary, "primary")?.let { return listOf(it) }
-        }
-        return emptyList()
-    }
 
     private suspend fun resolveVidlink(
         spec: ServerSpec,
@@ -3028,107 +2878,6 @@ object StreamEngine {
         return out.map { it.key to it.value }
     }
 
-    private suspend fun resolveCineverse(
-        spec: ServerSpec,
-        tmdbId: Int,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream> {
-        val page = if (type == "movie") ServerFarm.buildMovieUrl(spec, tmdbId.toString())
-        else ServerFarm.buildTvUrl(spec, tmdbId.toString(), season, episode)
-        val html = cineverseFetch(page, spec.referer) ?: return emptyList()
-        val out = LinkedHashSet<String>()
-        CINEVERSE_IFRAME.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { frame ->
-            val frameUrl = ManifestKit.resolveUrl(page, frame)
-            cineverseFetch(frameUrl, page)?.let { proxyHtml ->
-                out += parseCineverseProxy(proxyHtml)
-            }
-        }
-        out += parseCineverseStreams(html, page)
-        val headers = mapOf(
-            "User-Agent" to HttpKit.userAgent,
-            "Referer" to page,
-            "Origin" to (PlaybackHeaders.originOf(page) ?: spec.referer ?: page),
-        )
-        return out.mapNotNull { url ->
-            val clean = url.trim()
-            if (!isCineverseMedia(clean)) return@mapNotNull null
-            RawStream(
-                serverId = spec.id,
-                serverName = spec.name,
-                url = clean,
-                isM3u8 = clean.contains(".m3u8", true),
-                isDash = clean.contains(".mpd", true),
-                referer = page,
-                qualityHint = ManifestKit.resolutionFromUrl(clean),
-                extraHeaders = headers,
-                requiresBridge = false,
-            )
-        }.distinctBy { it.url }.take(6)
-    }
-
-    @Volatile private var cineverseCf: CloudflareKiller? = null
-
-    private fun cineverseCfKiller(): CloudflareKiller =
-        cineverseCf ?: CloudflareKiller().also { cineverseCf = it }
-
-    private suspend fun cineverseFetch(url: String, referer: String?): String? {
-        val headers = okHeaders(referer)
-        val first = withTimeoutOrNull(8_000L) {
-            catching { app.get(url, timeout = 8, headers = headers).text }.getOrNull()
-        }
-        if (!first.isNullOrBlank() && !htmlLooksLikeChallenge(first)) return first
-        return withTimeoutOrNull(20_000L) {
-            catching {
-                app.get(url, timeout = 20, headers = headers, interceptor = cineverseCfKiller()).text
-            }.getOrNull()
-        }?.takeIf { !htmlLooksLikeChallenge(it) }
-    }
-
-    private val CINEVERSE_IFRAME = Regex(
-        """<iframe[^>]+src=["']([^"']*proxy\.php[^"']*)""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    private val CINEVERSE_MEDIA = Regex(
-        """https?://[^\s"'<>\\]+?\.(?:m3u8|mp4|mpd)(?:\?[^\s"'<>\\]*)?""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    private val CINEVERSE_DIRECT = Regex(
-        """(?:directSrc\s*[:=]|["']src["']\s*:)\s*["']([^"']+)["']""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    private fun isCineverseMedia(value: String): Boolean {
-        val lower = value.lowercase()
-        return lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".mpd")
-    }
-
-    internal fun parseCineverseStreams(html: String, base: String): List<String> {
-        if (html.isBlank()) return emptyList()
-        val clean = html.replace("\\/", "/").replace("&amp;", "&")
-        val out = LinkedHashSet<String>()
-        CINEVERSE_DIRECT.findAll(clean).forEach { match ->
-            val value = match.groupValues.getOrNull(1)?.trim().orEmpty()
-            if (value.isNotBlank()) out += ManifestKit.resolveUrl(base, value)
-        }
-        CINEVERSE_MEDIA.findAll(clean).forEach { out += it.value }
-        return out.filter { isCineverseMedia(it) }.distinct()
-    }
-
-    internal fun parseCineverseProxy(html: String): List<String> {
-        if (html.isBlank()) return emptyList()
-        val clean = html.replace("\\/", "/").replace("&amp;", "&")
-        val out = LinkedHashSet<String>()
-        Regex("""[?&]url=([^"'&\s]+)""", RegexOption.IGNORE_CASE).findAll(clean).forEach { match ->
-            runCatching { java.net.URLDecoder.decode(match.groupValues[1], "UTF-8") }
-                .getOrNull()?.takeIf { isCineverseMedia(it) }?.let { out += it }
-        }
-        CINEVERSE_MEDIA.findAll(clean).forEach { out += it.value }
-        return out.filter { isCineverseMedia(it) }.distinct()
-    }
 
     private suspend fun resolveMultimovies(
         spec: ServerSpec,
