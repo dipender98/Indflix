@@ -50,6 +50,7 @@ object ResolverRegistry {
         register(VidriftResolver)
         register(AtlanticResolver)
         register(CineverseResolver)
+        register(VidLinkResolver)
     }
 
     fun register(resolver: ProviderResolver) {
