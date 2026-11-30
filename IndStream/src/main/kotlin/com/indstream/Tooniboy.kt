@@ -44,11 +44,11 @@ object Tooniboy {
         type: String,
         season: Int,
         episode: Int,
-    ): List<StreamEngine.RawStream> {
+    ): List<RawStream> {
         val meta = TmdbService.fetchMeta(tmdbId, type)
-            ?: throw StreamEngine.CleanMissException("no TMDB meta for $tmdbId")
+            ?: throw CleanMissException("no TMDB meta for $tmdbId")
         val title = meta.name?.takeIf { it.isNotBlank() }
-            ?: throw StreamEngine.CleanMissException("no title for tmdb=$tmdbId")
+            ?: throw CleanMissException("no title for tmdb=$tmdbId")
         return resolveByTitle(spec, title, meta.year?.take(4)?.toIntOrNull(), type, season, episode)
     }
 
@@ -59,7 +59,7 @@ object Tooniboy {
         type: String,
         season: Int,
         episode: Int,
-    ): List<StreamEngine.RawStream> {
+    ): List<RawStream> {
         if (title.isBlank()) return emptyList()
         val movie = type == "movie"
         if (!movie && (season <= 0 || episode <= 0)) return emptyList()
@@ -111,7 +111,7 @@ object Tooniboy {
         spec: ServerSpec,
         embed: String,
         title: String,
-    ): List<StreamEngine.RawStream> = when {
+    ): List<RawStream> = when {
         embed.contains("vidmoly.", true) -> listOfNotNull(resolveVidmoly(spec, embed, title))
         embed.contains("cloudy.upns.one", true) -> listOfNotNull(resolveCloudy(spec, embed, title))
         embed.contains("vidara.", true) -> listOfNotNull(resolveVidara(spec, embed, title))
@@ -134,7 +134,7 @@ object Tooniboy {
             .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
     }
 
-    private fun isAtLeast720p(stream: StreamEngine.RawStream): Boolean =
+    private fun isAtLeast720p(stream: RawStream): Boolean =
         stream.qualityHint == 0 || stream.qualityHint >= 720
 
     private suspend fun search(title: String): List<Card> = parseSearch(fetchSearchJson(title))
@@ -201,7 +201,7 @@ object Tooniboy {
         spec: ServerSpec,
         embed: String,
         title: String,
-    ): StreamEngine.RawStream? {
+    ): RawStream? {
         val page = fetchPage(embed, htmlHeaders(REFERER)) ?: return null
         val source = VIDMOLY_SOURCE.find(page.text)?.groupValues?.get(1)
             ?: MEDIA.find(page.text)?.value
@@ -215,7 +215,7 @@ object Tooniboy {
         )
         val probe = probeHls(masterUrl, headers) ?: return null
         if (probe.height in 1..719) return null
-        return StreamEngine.RawStream(
+        return RawStream(
             serverId = spec.id,
             serverName = "${spec.name} Vidmoly",
             url = masterUrl,
@@ -235,7 +235,7 @@ object Tooniboy {
         spec: ServerSpec,
         embed: String,
         title: String,
-    ): StreamEngine.RawStream? {
+    ): RawStream? {
         val token = embed.substringAfter('#', "").trim()
         if (token.isBlank()) return null
         val api = "$CLOUDY/api/public/resolve?file1=${URLEncoder.encode(token, "UTF-8")}"
@@ -249,7 +249,7 @@ object Tooniboy {
         spec: ServerSpec,
         embed: String,
         title: String,
-    ): StreamEngine.RawStream? {
+    ): RawStream? {
         val code = vidaraCode(embed) ?: return null
         val origin = PlaybackHeaders.originOf(embed) ?: return null
         val response = withTimeoutOrNull(12_000L) {
@@ -272,7 +272,7 @@ object Tooniboy {
         )
         val probe = probeHls(masterUrl, headers) ?: return null
         if (probe.height in 1..719) return null
-        return StreamEngine.RawStream(
+        return RawStream(
             serverId = spec.id,
             serverName = "${spec.name} Vidara",
             url = masterUrl,
@@ -292,9 +292,9 @@ object Tooniboy {
         spec: ServerSpec,
         embed: String,
         title: String,
-    ): StreamEngine.RawStream? {
+    ): RawStream? {
         val resolved = AbyssProxy.resolve(embed) ?: return null
-        return StreamEngine.RawStream(
+        return RawStream(
             serverId = spec.id,
             serverName = "${spec.name} Abyss",
             url = resolved.url,
@@ -310,7 +310,7 @@ object Tooniboy {
         spec: ServerSpec,
         embed: String,
         title: String,
-    ): StreamEngine.RawStream? {
+    ): RawStream? {
         val code = embed.substringAfter("/video/", "").substringBefore('?').trim()
             .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: return null
         val origin = PlaybackHeaders.originOf(embed) ?: return null
@@ -322,7 +322,7 @@ object Tooniboy {
         spec: ServerSpec,
         slug: String,
         title: String,
-    ): List<StreamEngine.RawStream> =
+    ): List<RawStream> =
         StreamEngine.resolveFileHostSlug(spec, slug, title)
             .map {
                 it.copy(
@@ -337,7 +337,7 @@ object Tooniboy {
         spec: ServerSpec,
         embed: String,
         title: String,
-    ): StreamEngine.RawStream? {
+    ): RawStream? {
         val page = fetchPage(embed, htmlHeaders(REFERER)) ?: return null
         val url = MEDIA.find(page.text.replace("\\/", "/"))?.value ?: return null
         val origin = PlaybackHeaders.originOf(page.url) ?: return null
@@ -351,7 +351,7 @@ object Tooniboy {
         title: String,
         label: String,
         origin: String = PlaybackHeaders.originOf(referer).orEmpty(),
-    ): StreamEngine.RawStream? {
+    ): RawStream? {
         val headers = PlaybackHeaders.forStream(
             referer,
             mapOf("Referer" to referer, "Origin" to origin),
@@ -360,7 +360,7 @@ object Tooniboy {
         val probe = if (hls) probeHls(url, headers) else probeDirect(url, headers)
         if (probe == null && hls) return null
         if (probe != null && probe.height in 1..719) return null
-        return StreamEngine.RawStream(
+        return RawStream(
             serverId = spec.id,
             serverName = "${spec.name} $label",
             url = url,

@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.RawStream
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.StreamEngine
@@ -62,7 +64,7 @@ class NetMirrorTest {
              ]}
         """.trimIndent()
         val streams = listOf(
-            StreamEngine.RawStream(
+            RawStream(
                 "netmirror", "NetMirror", "https://cdn.example/video.mp4", false,
                 referer = "https://videodownloader.site/",
             ),

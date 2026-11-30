@@ -47,7 +47,7 @@ object MultiNime {
         season: Int,
         episode: Int,
         displayName: String,
-    ): List<StreamEngine.RawStream> {
+    ): List<RawStream> {
         val meta = runCatching { TmdbService.fetchMeta(tmdbId, type) }.getOrNull()
         val title = meta?.name?.takeIf { it.isNotBlank() } ?: displayName
         val year = meta?.year?.take(4)?.toIntOrNull()
@@ -69,7 +69,7 @@ object MultiNime {
             withTimeoutOrNull(18_000L) {
                 val play = flixResolve(server.embed) ?: return@withTimeoutOrNull null
                 val label = labels[server.embed].orEmpty()
-                StreamEngine.RawStream(
+                RawStream(
                     serverId = "multinime",
                     serverName = "MultiNime ${server.name}",
                     url = play.url,

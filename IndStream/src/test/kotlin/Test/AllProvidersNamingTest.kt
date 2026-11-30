@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.RawStream
+
 import com.indstream.ServerFarm
 import com.indstream.StreamEngine
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -18,7 +20,7 @@ class AllProvidersNamingTest {
         val mismatches = mutableListOf<String>()
         for (spec in specs) {
             val raw = listOf(
-                StreamEngine.RawStream(
+                RawStream(
                     serverId = spec.id,
                     serverName = spec.name,
                     url = "https://cdn.example/files/movie.2024.1080p.BluRay.HEVC.5.1.9000Kbps.mkv",

@@ -26,7 +26,7 @@ object NetNaija {
         type: String,
         season: Int,
         episode: Int,
-    ): List<StreamEngine.RawStream> {
+    ): List<RawStream> {
         val meta = TmdbService.fetchMeta(tmdbId, type) ?: return emptyList()
         val title = meta.name ?: return emptyList()
         return resolveByTitle(spec, title, meta.year, type, season, episode)
@@ -39,7 +39,7 @@ object NetNaija {
         type: String,
         season: Int,
         episode: Int,
-    ): List<StreamEngine.RawStream> {
+    ): List<RawStream> {
         val bearer = bearer(false) ?: return emptyList()
         val subjectType = if (type == "movie") 1 else 2
         var items = search(title, subjectType, bearer)
@@ -71,7 +71,7 @@ object NetNaija {
         }
         if (subjects.isEmpty()) return emptyList()
 
-        val out = LinkedHashMap<String, StreamEngine.RawStream>()
+        val out = LinkedHashMap<String, RawStream>()
         for (subject in subjects.take(6)) {
             if (type != "movie" && subject.seasonEnd in 1 until season) continue
             val detailPath = subject.detailPath.ifBlank { detailPath(subject.id, bearer) }
@@ -146,7 +146,7 @@ object NetNaija {
 
     private fun addStreams(
         spec: ServerSpec,
-        out: MutableMap<String, StreamEngine.RawStream>,
+        out: MutableMap<String, RawStream>,
         array: JSONArray?,
         language: String,
         headers: Map<String, String>,
@@ -178,7 +178,7 @@ object NetNaija {
             }
             out.putIfAbsent(
                 url,
-                StreamEngine.RawStream(
+                RawStream(
                     serverId = spec.id,
                     serverName = spec.name,
                     url = url,

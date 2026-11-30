@@ -1,4 +1,4 @@
-﻿package com.indstream
+package com.indstream
 
 import com.lagradost.cloudstream3.*
 
@@ -744,7 +744,7 @@ class IndStreamProvider : MainAPI() {
             }
         }
 
-        suspend fun emitBatch(sid: String, streams: List<StreamEngine.RawStream>) {
+        suspend fun emitBatch(sid: String, streams: List<RawStream>) {
             val fresh = streams.filter { it.url.isNotBlank() && pushedUrls.add(it.url) }
             if (fresh.isEmpty()) return
             StreamEngine.FastStartCache.put(cacheKey, fresh)

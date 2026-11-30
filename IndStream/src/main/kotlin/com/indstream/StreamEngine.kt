@@ -121,37 +121,12 @@ object StreamEngine {
             Result.failure(t)
         }
 
-    data class RawStream(
-        val serverId: String,
-        val serverName: String,
-        val url: String,
-        val isM3u8: Boolean,
-        val referer: String? = null,
-        val qualityHint: Int = 0,
-        val audioPriority: Int = 0,
-        val audioLabel: String = "",
-        val sizeLabel: String = "",
-        val mediaLabel: String = "",
-        val inlineManifest: String? = null,
-        val extraHeaders: Map<String, String> = emptyMap(),
-        val isDash: Boolean = false,
-        val subtitles: List<SubtitleKit.Track> = emptyList(),
-        val obfuscationKey: String? = null,
-        val requiresBridge: Boolean = false,
-        /** The resolver already validated the master and first media segment. */
-        val verified: Boolean = false,
-        /** Time spent validating this stream before it was offered to the player. */
-        val probeMs: Long = 0,
-    )
-
-    private data class SubjectRef(
+    data class SubjectRef(
         val id: String,
         val seasonEnd: Int,
         val language: String?,
         val detailPath: String,
     )
-
-    class CleanMissException(message: String) : Exception(message)
 
     private data class ResolveAttempt(
         val streams: List<RawStream>,

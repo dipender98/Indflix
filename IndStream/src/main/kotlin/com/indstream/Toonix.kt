@@ -19,7 +19,7 @@ object Toonix {
         type: String,
         season: Int,
         episode: Int,
-    ): List<StreamEngine.RawStream> {
+    ): List<RawStream> {
         if (title.isBlank()) return emptyList()
         val html = fetch("$BASE/search?q=${URLEncoder.encode(title, "UTF-8")}") ?: return emptyList()
         val cards = parseSearch(html)
@@ -62,8 +62,8 @@ object Toonix {
         return out.values.toList()
     }
 
-    private suspend fun extract(spec: ServerSpec, html: String, title: String): List<StreamEngine.RawStream> {
-        val out = LinkedHashMap<String, StreamEngine.RawStream>()
+    private suspend fun extract(spec: ServerSpec, html: String, title: String): List<RawStream> {
+        val out = LinkedHashMap<String, RawStream>()
         val flight = html.replace("\\\"", "\"")
 
         fun add(url: String, audio: String = "", quality: Int = 0) {
@@ -72,7 +72,7 @@ object Toonix {
             if (quality in 1..719) return
             val hls = clean.contains(".m3u8", true) || clean.contains("/api/stream/")
             val dash = clean.contains(".mpd", true)
-            out[clean] = StreamEngine.RawStream(
+            out[clean] = RawStream(
                 serverId = spec.id,
                 serverName = spec.name,
                 url = clean,

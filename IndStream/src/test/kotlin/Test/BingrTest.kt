@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.RawStream
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.StreamEngine
@@ -91,7 +93,7 @@ class BingrTest {
              ]}
         """.trimIndent()
         val streams = listOf(
-            StreamEngine.RawStream(
+            RawStream(
                 "bingr", "Bingr", "https://cdn.example/master.m3u8", true,
                 referer = "https://bingr.one/",
             ),
