@@ -35,6 +35,34 @@ class LocalStreamBridgeTest {
     }
 
     @Test
+    fun sniffsDisguisedMediaContentTypes() {
+        assertEquals(
+            "video/mp2t",
+            LocalStreamBridge.mediaContentType(byteArrayOf(0x47, 0x40, 0x00, 0x10), "text/css", "https://cdn/x/seg.css"),
+        )
+        assertEquals(
+            "video/mp4",
+            LocalStreamBridge.mediaContentType("\u0000\u0000\u0000\u0018ftypisom".toByteArray(), "text/css", "https://cdn/x/seg.css"),
+        )
+        assertEquals(
+            "video/webm",
+            LocalStreamBridge.mediaContentType(byteArrayOf(0x1A, 0x45.toByte(), 0xDF.toByte(), 0xA3.toByte()), null, "https://cdn/x/seg"),
+        )
+        assertEquals(
+            "video/mp4",
+            LocalStreamBridge.mediaContentType(ByteArray(0), "video/mp4", "https://cdn/x/seg"),
+        )
+        assertEquals(
+            "video/mp2t",
+            LocalStreamBridge.mediaContentType(ByteArray(0), "text/css", "https://cdn/x/seg.css"),
+        )
+        assertEquals(
+            "application/octet-stream",
+            LocalStreamBridge.mediaContentType(ByteArray(0), null, "https://cdn/x/seg"),
+        )
+    }
+
+    @Test
     fun rewritesDashManifestAndServesSegment() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/manifest.mpd") { exchange ->
@@ -119,8 +147,9 @@ class LocalStreamBridgeTest {
         try {
             val base = "http://127.0.0.1:${server.address.port}"
             val local = LocalStreamBridge.register("$base/master.m3u8", emptyMap(), true)
-            assertTrue(local != null && local.startsWith("http://127.0.0.1:"))
-            val manifest = URL(local ?: error("bridge did not start")).readText()
+                ?: error("bridge did not start")
+            assertTrue(local.startsWith("http://127.0.0.1:"))
+            val manifest = URL(local).readText()
             assertTrue(manifest.contains("http://127.0.0.1:"))
             assertFalse(manifest.contains("seg.ts\n"))
             val segment = manifest.lineSequence().first { it.startsWith("http://127.0.0.1:") }

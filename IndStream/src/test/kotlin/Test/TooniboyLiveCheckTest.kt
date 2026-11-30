@@ -1,11 +1,14 @@
 package Test
 
+import com.indstream.AbyssProxy
 import com.indstream.HttpKit
 import com.indstream.PlaybackHeaders
 import com.indstream.ServerFarm
 import com.indstream.StreamEngine
+import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class TooniboyLiveCheckTest {
@@ -23,7 +26,14 @@ class TooniboyLiveCheckTest {
         }
         assertTrue(out.isNotEmpty(), "tooniboy must resolve a playable Naruto episode")
         assertTrue(out.all { it.url.startsWith("http") })
-        assertTrue(out.all { PlaybackHeaders.header(it.extraHeaders, "Origin") != null })
+        assertTrue(out.any { it.serverName.contains("Abyss") }, "Abyss mirror must be visible")
+        assertTrue(out.any { it.serverName.contains("Vidmoly") }, "Vidmoly mirror must be visible")
+        assertTrue(out.any { it.serverName.contains("Ravok") }, "Ravok mirror must be visible")
+        assertTrue(out.map { it.serverName }.distinct().size >= 2)
+        assertTrue(out.all {
+            it.url.startsWith("http://127.0.0.1:") ||
+                PlaybackHeaders.header(it.extraHeaders, "Origin") != null
+        })
     }
 
     @Test
@@ -35,8 +45,29 @@ class TooniboyLiveCheckTest {
             val alive = HttpKit.aliveCheck(s.url, s.referer, s.extraHeaders) != false
             println("  ${s.qualityHint}p alive=$alive referer=${s.referer?.take(60)} url=${s.url.take(80)}")
         }
-        // Upstream Vidmoly tokens expire, so a movie can be a clean miss; the episode
+        // Upstream mirror tokens expire, so a movie can be a clean miss; the episode
         // assertion below is the stable playability gate for this provider.
         assertTrue(out.all { it.url.startsWith("http") })
+    }
+
+    @Test
+    fun abyss_localBridgeServesRanges() = runBlocking {
+        val stream = AbyssProxy.resolve("https://abyssplayer.com/OrZbOKNWP")
+        if (stream == null) {
+            println("abyss embed expired; range check skipped")
+            return@runBlocking
+        }
+        val first = app.get(stream.url, headers = mapOf("Range" to "bytes=0-1023"))
+        val firstBytes = first.body.bytes()
+        println("abyss local first range code=${first.code} size=${firstBytes.size}")
+        assertEquals(206, first.code)
+        assertEquals(1024, firstBytes.size)
+        assertEquals("ftyp", String(firstBytes, 4, 4, Charsets.ISO_8859_1))
+
+        val second = app.get(stream.url, headers = mapOf("Range" to "bytes=2097152-2098175"))
+        val secondBytes = second.body.bytes()
+        println("abyss local second range code=${second.code} size=${secondBytes.size}")
+        assertEquals(206, second.code)
+        assertEquals(1024, secondBytes.size)
     }
 }

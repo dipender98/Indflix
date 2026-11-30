@@ -35,8 +35,6 @@ object Settings {
     private const val M3U_ENABLED = "m3u_enabled"
     private const val M3U_SOURCES = "m3u_sources"
     private const val BETTER_POSTERS = "better_posters"
-    private const val GITHUB_PROXY = "github_proxy"
-    private const val CUSTOM_GITHUB_PROXY = "custom_github_proxy"
 
     @Volatile
     private var appContext: Context? = null
@@ -168,12 +166,6 @@ object Settings {
 
     @Volatile
     private var betterPostersCached: Boolean? = null
-
-    @Volatile
-    private var githubProxyCached: Boolean? = null
-
-    @Volatile
-    private var customGithubProxyCached: String? = null
 
     @Volatile
     private var aiProviderCached: String? = null
@@ -616,7 +608,7 @@ object Settings {
     const val PRIORITY_AUTO = "auto"
     const val PRIORITY_DEFAULT = "moviebox"
     private const val PRIORITY_LAYOUT = "provider_priority_layout"
-    private const val PRIORITY_LAYOUT_VERSION = 2
+    private const val PRIORITY_LAYOUT_VERSION = 5
 
     @Volatile
     private var providerPriorityOrderCached: List<String>? = null
@@ -638,29 +630,24 @@ object Settings {
             else -> defaultProviderPriorityOrder()
         }
         val clean = (seed + valid).distinct().filter { it in valid }
-        val migrated = prefs?.let { moveMultiMoviesToMiddleOnce(it, clean) } ?: clean
+        val migrated = prefs?.let { migrateProviderPriorityOnce(it, clean) } ?: clean
         if (appContext != null) providerPriorityOrderCached = migrated
         return migrated
     }
 
-    fun defaultProviderPriorityOrder(): List<String> {
-        val valid = ServerFarm.allServers.map { it.id }
-        return moveMultiMoviesToMiddle((listOf(PRIORITY_DEFAULT) + valid).distinct().filter { it in valid })
+    fun defaultProviderPriorityOrder(): List<String> = ServerFarm.allServers.map { it.id }
+
+    internal fun promoteProviderFirst(order: List<String>, id: String): List<String> {
+        if (id !in order) return order
+        return listOf(id) + order.filter { it != id }
     }
 
-    private fun moveMultiMoviesToMiddle(order: List<String>): List<String> {
-        if ("multimovies" !in order) return order
-        val without = order.filter { it != "multimovies" }
-        val middle = without.size / 2
-        return (without.take(middle) + "multimovies" + without.drop(middle)).distinct()
-    }
-
-    private fun moveMultiMoviesToMiddleOnce(
+    private fun migrateProviderPriorityOnce(
         prefs: android.content.SharedPreferences,
         order: List<String>,
     ): List<String> {
         if (prefs.getInt(PRIORITY_LAYOUT, 0) >= PRIORITY_LAYOUT_VERSION) return order
-        val migrated = moveMultiMoviesToMiddle(order)
+        val migrated = defaultProviderPriorityOrder()
         runCatching {
             prefs.edit()
                 .putString(PROVIDER_PRIORITY_ORDER, migrated.joinToString(","))
@@ -729,51 +716,6 @@ object Settings {
         }
         betterPostersCached = on
         appContext = context.applicationContext
-    }
-
-    fun githubProxyEnabled(): Boolean {
-        if (githubProxyCached == null) {
-            githubProxyCached = appContext?.let {
-                runCatching {
-                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getBoolean(GITHUB_PROXY, false)
-                }.getOrDefault(false)
-            } ?: false
-        }
-        return githubProxyCached == true
-    }
-
-    fun saveGithubProxy(context: Context, on: Boolean) {
-        runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(GITHUB_PROXY, on).apply()
-        }
-        githubProxyCached = on
-        appContext = context.applicationContext
-    }
-
-    fun customGithubProxy(): String {
-        if (customGithubProxyCached == null) {
-            customGithubProxyCached = appContext?.let {
-                runCatching {
-                    it.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getString(CUSTOM_GITHUB_PROXY, "").orEmpty()
-                }.getOrDefault("")
-            } ?: ""
-        }
-        return customGithubProxyCached.orEmpty()
-    }
-
-    fun saveCustomGithubProxy(context: Context, raw: String): Boolean {
-        val clean = raw.trim()
-        if (clean.isNotEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) return false
-        runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(CUSTOM_GITHUB_PROXY, clean).apply()
-        }
-        customGithubProxyCached = clean
-        appContext = context.applicationContext
-        return true
     }
 
     @Volatile

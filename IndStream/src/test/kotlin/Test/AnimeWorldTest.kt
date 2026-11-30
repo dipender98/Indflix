@@ -19,8 +19,10 @@ class AnimeWorldTest {
         assertEquals(ServerIdType.TMDB, s.idType)
         assertEquals(45, s.timeoutSec)
         assertTrue(s.animeOnly, "anime catalog must not run for live-action titles")
+        assertEquals("https://animesalt.cx/?s={id}", s.movieUrl)
+        assertEquals("https://animesalt.cx/", s.referer)
         assertEquals(
-            setOf("Hindi", "Tamil", "Telugu", "Malayalam", "Bengali"),
+            setOf("Hindi", "Tamil", "Telugu", "Malayalam", "Bengali", "English", "Japanese"),
             s.declaredLanguages,
         )
     }
@@ -204,5 +206,50 @@ class AnimeWorldTest {
         assertNull(StreamEngine.animePlayerId("<iframe src=\"/dub-player/t/1/\"></iframe>"))
         assertEquals("Kimi no Na wa", StreamEngine.animeUnescape("<b>Kimi no Na wa</b>"))
         assertEquals("A & B's Show", StreamEngine.animeUnescape("A &amp; B&#039;s Show"))
+    }
+
+    @Test
+    fun animeWorld_abyssLinksParseLanguageAndHost() {
+        val payload = """
+            [{"language":"Hindi","link":"https://player.abyssplayer.com/uDCBfjPV0"},
+             {"language":"English","link":"https://player.abyssplayer.com/m2w1h4Qch"}]
+        """.trimIndent()
+        val encoded = java.util.Base64.getEncoder().encodeToString(payload.toByteArray())
+        val html = """<iframe data-src="https://animesalt.cx/wp-content/themes/torofilm/public/plyr/player.php?data=$encoded"></iframe>"""
+        val links = StreamEngine.animeAbyssLinks(html)
+        assertEquals(listOf("Hindi", "English"), links.map { it.language })
+        assertEquals("https://player.abyssplayer.com/uDCBfjPV0", links[0].url)
+        assertTrue(StreamEngine.animeAbyssLinks("<html>no player</html>").isEmpty())
+    }
+
+    @Test
+    fun animeWorld_abyssLinksIgnoreOtherHosts() {
+        val payload = """[{"language":"Hindi","link":"https://ravok.buzz/video/abc"}]"""
+        val encoded = java.util.Base64.getEncoder().encodeToString(payload.toByteArray())
+        assertTrue(StreamEngine.animeAbyssLinks("""<iframe src="player.php?data=$encoded"></iframe>""").isEmpty())
+    }
+
+    @Test
+    fun animeWorld_abyssLinksReadEveryPlayerFrame() {
+        val first = java.util.Base64.getEncoder().encodeToString(
+            """[{"language":"Hindi","link":"https://player.abyssplayer.com/one"}]""".toByteArray(),
+        )
+        val second = java.util.Base64.getEncoder().encodeToString(
+            """[{"language":"English","link":"https://player.abyssplayer.com/two"}]""".toByteArray(),
+        )
+        val html = """
+            <iframe src="https://animesalt.cx/player.php?data=$first"></iframe>
+            <iframe src="https://animesalt.cx/player.php?data=$second"></iframe>
+        """.trimIndent()
+        assertEquals(listOf("Hindi", "English"), StreamEngine.animeAbyssLinks(html).map { it.language })
+    }
+
+    @Test
+    fun animeWorld_ravokPlayerId() {
+        assertEquals(
+            "ec23187ecc4e0c6eb40cd187db4a865c",
+            StreamEngine.animeRavokId("""<iframe src="https://ravok.buzz/video/ec23187ecc4e0c6eb40cd187db4a865c"></iframe>"""),
+        )
+        assertNull(StreamEngine.animeRavokId("""<iframe src="https://animesalt.cx/"></iframe>"""))
     }
 }

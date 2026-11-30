@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 /**
  * Loopback HTTP bridge for providers that need custom headers or rewrite signed URLs.
@@ -218,14 +219,7 @@ object LocalStreamBridge {
                 else -> "${response.code} ${response.message.ifBlank { "Upstream Error" }}"
             }
             val length = response.body.contentLength()
-            val contentType = response.header("Content-Type") ?: when {
-                source.url.contains(".m3u8", true) -> "application/vnd.apple.mpegurl"
-                source.url.contains(".mpd", true) -> "application/dash+xml"
-                source.url.contains(".mp4", true) -> "video/mp4"
-                source.url.contains(".webm", true) -> "video/webm"
-                source.url.contains(".mkv", true) -> "video/x-matroska"
-                else -> "application/octet-stream"
-            }
+            val contentType = mediaContentType(response, source.url)
             val head = buildString {
                 append("HTTP/1.1 ").append(status).append("\r\n")
                 append("Content-Type: ").append(contentType).append("\r\n")
@@ -247,6 +241,35 @@ object LocalStreamBridge {
                 }
             }
             out.flush()
+        }
+    }
+
+    private fun mediaContentType(response: Response, sourceUrl: String): String {
+        val head = runCatching { response.peekBody(16).bytes() }.getOrDefault(ByteArray(0))
+        return mediaContentType(head, response.header("Content-Type"), sourceUrl)
+    }
+
+    internal fun mediaContentType(head: ByteArray, declared: String?, sourceUrl: String): String {
+        val sniffed = when {
+            head.isNotEmpty() && head[0] == 0x47.toByte() -> "video/mp2t"
+            head.size >= 8 && String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp" -> "video/mp4"
+            head.size >= 4 && head[0] == 0x1A.toByte() && head[1] == 0x45.toByte() &&
+                head[2] == 0xDF.toByte() && head[3] == 0xA3.toByte() -> "video/webm"
+            else -> null
+        }
+        if (sniffed != null) return sniffed
+        val type = declared.orEmpty().lowercase()
+        if (type.startsWith("video/") || type.startsWith("audio/") ||
+            type.contains("mp4") || type.contains("mpegurl") || type == "application/octet-stream"
+        ) return type
+        return when {
+            sourceUrl.contains(".m3u8", true) -> "application/vnd.apple.mpegurl"
+            sourceUrl.contains(".mpd", true) -> "application/dash+xml"
+            sourceUrl.contains(".mp4", true) -> "video/mp4"
+            sourceUrl.contains(".webm", true) -> "video/webm"
+            sourceUrl.contains(".mkv", true) -> "video/x-matroska"
+            sourceUrl.contains(".css", true) -> "video/mp2t"
+            else -> "application/octet-stream"
         }
     }
 
