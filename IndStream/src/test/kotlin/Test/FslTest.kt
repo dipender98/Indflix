@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.kit.GatewayKit
+import com.indstream.resolvers.gateway.FslResolver
 
 import com.indstream.StreamEngine
 import kotlin.test.Test
@@ -28,11 +28,11 @@ class FslTest {
     @Test
     fun fsl_fslSearchHits_parsesTypoProxyJson() {
         val json = """{"hits":[{"document":{"permalink":"https://site.example/p/m/","post_title":"Film (2024)"}}]}"""
-        val hits = GatewayKit.fslSearchHits(json)
+        val hits = FslResolver.fslSearchHits(json)
         assertEquals(1, hits.size)
         assertEquals("https://site.example/p/m/", hits[0].first)
         assertEquals("Film (2024)", hits[0].second)
-        assertTrue(GatewayKit.fslSearchHits("<html>not json</html>").isEmpty())
+        assertTrue(FslResolver.fslSearchHits("<html>not json</html>").isEmpty())
     }
 
     @Test
@@ -42,17 +42,17 @@ class FslTest {
             "<a href=\"https://nexdrive.site/genxfm/film.zip/\">G</a>" +
             "<h5>Other (2023) 480p</h5>" +
             "<a href=\"https://nexdrive.site/genxfm/other.zip/\">G2</a></div>"
-        val groups = GatewayKit.fslGroups(html)
+        val groups = FslResolver.fslGroups(html)
         assertEquals(2, groups.size)
         assertEquals("Film (2024) 1080p [1.7GB]", groups[0].heading)
         assertEquals(1, groups[0].gateways.size)
         assertTrue(groups[0].gateways[0].endsWith("/"))
-        assertEquals("1.7GB", GatewayKit.headingSizeOf(groups[0].heading))
+        assertEquals("1.7GB", FslResolver.headingSizeOf(groups[0].heading))
     }
 
     @Test
     fun fsl_gatewayLinksOf_split() {
-        val links = GatewayKit.gatewayLinksOf(
+        val links = FslResolver.gatewayLinksOf(
             """{\"o\":\"https:\\/\\/fastdl.site\\/embed?download=film_1080p\",\"l\":\"https://vcloud.site/AbCd1234\"}""",
         )
         assertEquals(1, links.cloud.size)
@@ -64,45 +64,45 @@ class FslTest {
     fun fsl_vcloudDoubleAtob_decode() {
         val inner = java.util.Base64.getEncoder().encodeToString("https://drive.example/f/x1".toByteArray())
         val blob = java.util.Base64.getEncoder().encodeToString(inner.toByteArray())
-        assertEquals("https://drive.example/f/x1", GatewayKit.vcloudDoubleAtob(blob))
-        assertNull(GatewayKit.vcloudDoubleAtob("!!!not-base64!!!"))
+        assertEquals("https://drive.example/f/x1", FslResolver.vcloudDoubleAtob(blob))
+        assertNull(FslResolver.vcloudDoubleAtob("!!!not-base64!!!"))
     }
 
     @Test
     fun fsl_vcloudPageMatchesEpisode_taggedPages() {
-        assertTrue(GatewayKit.vcloudPageMatchesEpisode("Show.S02E05.1080p.mkv", "tv", 2, 5))
-        assertFalse(GatewayKit.vcloudPageMatchesEpisode("Show.S02E01.1080p.mkv", "tv", 2, 5))
-        assertTrue(GatewayKit.vcloudPageMatchesEpisode("Show.S02.1080p.mkv", "tv", 2, 5))
-        assertTrue(GatewayKit.vcloudPageMatchesEpisode("Film.2024.1080p.mkv", "tv", 2, 5))
-        assertTrue(GatewayKit.vcloudPageMatchesEpisode("Show.S02E01.1080p.mkv", "movie", 2, 5))
+        assertTrue(FslResolver.vcloudPageMatchesEpisode("Show.S02E05.1080p.mkv", "tv", 2, 5))
+        assertFalse(FslResolver.vcloudPageMatchesEpisode("Show.S02E01.1080p.mkv", "tv", 2, 5))
+        assertTrue(FslResolver.vcloudPageMatchesEpisode("Show.S02.1080p.mkv", "tv", 2, 5))
+        assertTrue(FslResolver.vcloudPageMatchesEpisode("Film.2024.1080p.mkv", "tv", 2, 5))
+        assertTrue(FslResolver.vcloudPageMatchesEpisode("Show.S02E01.1080p.mkv", "movie", 2, 5))
     }
 
     @Test
     fun fsl_episodeFirstOrder_rotatesToRequested() {
         assertEquals(
             listOf("e5", "e1", "e2"),
-            GatewayKit.episodeFirstOrder(listOf("e1", "e2", "e5"), "tv", 2, 5),
+            FslResolver.episodeFirstOrder(listOf("e1", "e2", "e5"), "tv", 2, 5),
         )
         assertEquals(
             listOf("e1", "e2", "e5"),
-            GatewayKit.episodeFirstOrder(listOf("e1", "e2", "e5"), "movie", 2, 5),
+            FslResolver.episodeFirstOrder(listOf("e1", "e2", "e5"), "movie", 2, 5),
         )
     }
 
     @Test
     fun fsl_fslIsLanding_parkingMarker() {
-        assertTrue(GatewayKit.fslIsLanding("<a href=\"https://qikly.pro/host\">follow</a>"))
-        assertTrue(GatewayKit.fslIsLanding("<div id=\"stx\">wait</div>"))
-        assertFalse(GatewayKit.fslIsLanding("<div>posts live here</div>"))
+        assertTrue(FslResolver.fslIsLanding("<a href=\"https://qikly.pro/host\">follow</a>"))
+        assertTrue(FslResolver.fslIsLanding("<div id=\"stx\">wait</div>"))
+        assertFalse(FslResolver.fslIsLanding("<div>posts live here</div>"))
     }
 
     @Test
     fun fsl_fslServerLabel_honorsSourceUniqueness() {
-        assertEquals("FSLv2", GatewayKit.fslServerLabel("FSLv2 Server", "FSL"))
-        assertEquals("FSL", GatewayKit.fslServerLabel("FSL Server", "FSL"))
-        assertEquals("FSL", GatewayKit.fslServerLabel("Download File", "FSL"))
-        assertEquals("FSL", GatewayKit.fslServerLabel("1080p", "FSL"))
-        assertEquals("FSL", GatewayKit.fslServerLabel("Hindi", "FSL"))
-        assertEquals("FSL", GatewayKit.fslServerLabel(null, "FSL"))
+        assertEquals("FSLv2", FslResolver.fslServerLabel("FSLv2 Server", "FSL"))
+        assertEquals("FSL", FslResolver.fslServerLabel("FSL Server", "FSL"))
+        assertEquals("FSL", FslResolver.fslServerLabel("Download File", "FSL"))
+        assertEquals("FSL", FslResolver.fslServerLabel("1080p", "FSL"))
+        assertEquals("FSL", FslResolver.fslServerLabel("Hindi", "FSL"))
+        assertEquals("FSL", FslResolver.fslServerLabel(null, "FSL"))
     }
 }
