@@ -4,6 +4,7 @@ import com.indstream.RawStream
 import com.indstream.ServerIdType
 import com.indstream.ServerSpec
 import com.indstream.resolvers.gateway.BollyflixResolver
+import com.indstream.resolvers.gateway.FourKHDHubResolver
 import com.indstream.resolvers.gateway.HindMoviezResolver
 import com.indstream.resolvers.gateway.MoviesDriveResolver
 import com.indstream.resolvers.gateway.SevenMoviesResolver
@@ -57,7 +58,7 @@ object ResolverRegistry {
         register(AnimeWorldResolver)
         register(HiAnimeResolver)
         register(MovieBoxResolver)
-        register(Hub4kResolver)
+        register(FourKHDHubResolver)
         register(FslResolver)
         register(HindMoviezResolver)
         register(RotatorResolver)

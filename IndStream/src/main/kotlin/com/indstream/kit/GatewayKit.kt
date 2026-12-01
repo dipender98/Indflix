@@ -58,20 +58,6 @@ internal object GatewayKit {
         }
     }
 
-    internal fun hubParseCards(html: String, base: String): List<Pair<String, String>> {
-        val doc = Jsoup.parse(html, base)
-        val out = LinkedHashMap<String, String>()
-        doc.select("a.movie-card").forEach { a ->
-            val href = a.attr("abs:href").trim()
-            if (!href.startsWith("http")) return@forEach
-            val title = a.attr("aria-label").removeSuffix(" details").trim()
-                .ifBlank { a.selectFirst("img")?.attr("alt")?.trim().orEmpty() }
-                .ifBlank { a.text().trim() }
-            if (title.isNotBlank()) out.putIfAbsent(href, title)
-        }
-        return out.map { it.key to it.value }
-    }
-
     internal fun multimoviesApiHits(
         jsonText: String,
         base: String,
@@ -284,42 +270,6 @@ internal object GatewayKit {
         return title.contains(year)
     }
 
-    internal data class HubItem(
-        val title: String,
-        val size: String,
-        val languages: String,
-        val gatewayUrls: List<String>,
-    )
-
-    internal fun hub4kItems(html: String): List<HubItem> {
-        val root = Jsoup.parse(html)
-        return root.select("div.download-item, div.episode-download-item").mapNotNull { item ->
-            val header = item.selectFirst("div.download-header")
-            val title = (header?.selectFirst("div.flex-1, .font-semibold")
-                ?: item.selectFirst(".episode-file-title, .file-title"))
-                ?.text()?.trim().orEmpty().ifBlank { header?.text()?.trim().orEmpty() }
-            if (title.isBlank()) return@mapNotNull null
-            val badges = (header?.select("code .badge, .badge")
-                ?: item.select(".badge-size, .badge-psa, .badge")).map { it.text().trim() }
-            val size = badges.firstOrNull { normalizeSizeToken(it).isNotBlank() }
-                ?.let { normalizeSizeToken(it) }.orEmpty()
-            val langs = (badges + item.select(".badge").map { it.text().trim() })
-                .filter { HUB_LANG_RE.containsMatchIn(it) }
-                .distinct()
-                .joinToString(" ")
-            val gateways = item.select("a[href]").mapNotNull { a ->
-                val href = a.attr("href").trim()
-                if (!href.startsWith("http")) return@mapNotNull null
-                if (!HUB_GATEWAY_HOST.containsMatchIn(href)) {
-                    return@mapNotNull null
-                }
-                href to a.text().contains("hubcloud", ignoreCase = true)
-            }.sortedByDescending { if (it.second) 1 else 0 }
-                .map { it.first }.distinct()
-            HubItem(title, size, langs, gateways)
-        }.filter { it.gatewayUrls.isNotEmpty() }
-    }
-
     internal fun normalizeSizeToken(text: String): String =
         SIZE_TOKEN.find(text)?.value?.replace(" ", "")?.uppercase().orEmpty()
 
@@ -380,16 +330,6 @@ internal object GatewayKit {
             payload = decoded
         }
         return null
-    }
-
-    internal fun hubLangOf(languages: String): String {
-        val s = languages.lowercase()
-        return when {
-            // Hindi mixed with any other listed language is the ambiguity bucket (priority only).
-            s.contains("hindi") && HUB_OTHER_LANG.containsMatchIn(s) -> "Multi"
-            s.contains("hindi") -> "Hindi"
-            else -> LinkNaming.languageLabel(languages).ifBlank { "" }
-        }
     }
 
     internal fun isArchiveUrl(url: String): Boolean = ARCHIVE_URL.containsMatchIn(url)
@@ -636,122 +576,6 @@ internal object GatewayKit {
         if (oldHost.count { it == '.' } > liveHost.count { it == '.' }) return url
         return live + url.removePrefix(old)
     }
-
-    internal suspend fun resolveHub4k(
-        spec: ServerSpec,
-        tmdbId: Int,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream> {
-        val meta = try {
-            TmdbService.fetchMeta(tmdbId, type)
-        } catch (c: kotlinx.coroutines.CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            null
-        }
-        val title = meta?.name?.takeIf { it.isNotBlank() }
-            ?: throw CleanMissException("no title for tmdb=$tmdbId")
-        val year = meta.year?.take(4)
-        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
-        var base = ""
-        var searchHtml = ""
-        var fallback: Pair<String, String>? = null
-        val bases = (listOfNotNull(Domains.base("4khdhub")) +
-            listOf("https://4khdhub.one", "https://4khdhub.com")).distinct()
-        for (candidate in bases) {
-            val html = withTimeoutOrNull(8_000L) {
-                catching { app.get("$candidate/?s=${enc(title)}", timeout = 8, headers = okHeaders(candidate)).text }.getOrNull()
-            }
-            if (html.isNullOrBlank()) continue
-            if (hubParseCards(html, candidate).isNotEmpty()) { base = candidate; searchHtml = html; break }
-            if (fallback == null) fallback = candidate to html
-        }
-        if (base.isBlank()) {
-            val f = fallback ?: throw CleanMissException("no search answer")
-            base = f.first
-            searchHtml = f.second
-        }
-        val cards = hubParseCards(searchHtml, base)
-        if (cards.isEmpty()) throw CleanMissException("no search hits")
-        val ranked = cards.map { it to TitleMatch.titleDistance(title, it.second) }
-            .sortedByDescending { it.second }.take(3)
-        if (ranked.isEmpty() || ranked[0].second < 0.6) throw CleanMissException("no match")
-        for ((card, _) in ranked.take(2)) {
-            val post = withTimeoutOrNull(8_000L) {
-                catching { app.get(card.first, timeout = 8, headers = okHeaders(base)).text }.getOrNull()
-            } ?: continue
-            if (!hubPostYearOk(post, year)) continue
-            val items = episodeOrSeason(
-                hub4kItems(post), { it.title }, type, season, episode,
-            ).sortedByDescending { releaseHeightOf(it.title) }.take(8)
-            val out = mutableListOf<RawStream>()
-            for (item in items) {
-                // Keep every language name from the source data for the audio label; hubLangOf
-                // remains the priority bucket ("Multi" for Hindi+others) and is not shown.
-                val langNames = LinkNaming.languageNames(item.languages)
-                val lang = langNames.joinToString(", ")
-                val audioLang = LinkNaming.languageLabel(item.languages).ifBlank { lang }
-                val priority = when (hubLangOf(item.languages)) {
-                    "Hindi" -> 4
-                    "Multi" -> 2
-                    else -> 1
-                }
-                for (gateway in item.gatewayUrls) {
-                    val gwPage = withTimeoutOrNull(10_000L) {
-                        catching { app.get(gateway, timeout = 10, headers = okHeaders(card.first)).text }.getOrNull()
-                    } ?: continue
-                    var resolvedDrive: String? = null
-                    for (target in listOf(rotatorTarget(gwPage), jsRedirectTarget(gwPage))) {
-                        if (target != null) { resolvedDrive = relUrl(gateway, target); break }
-                    }
-                    val driveUrl = resolvedDrive ?: continue
-                    val finalDrive = if (driveUrl.contains("hubdrive.", ignoreCase = true)) {
-                        val inner = withTimeoutOrNull(8_000L) {
-                            catching { app.get(driveUrl, timeout = 8, headers = okHeaders(card.first)).text }.getOrNull()
-                        }?.let { page ->
-                            Jsoup.parse(page, driveUrl).select("a[href]").firstOrNull { a ->
-                                a.attr("abs:href").contains("hubcloud", ignoreCase = true)
-                            }?.attr("abs:href")
-                        }
-                        inner?.takeIf { it.startsWith("http") } ?: continue
-                    } else driveUrl
-                    val referer = ORIGIN.find(finalDrive)?.value ?: "https://hubcloud.ist/"
-                    val files = hubDriveFiles(finalDrive, card.first)
-                    for ((url, q, fileLang) in files) {
-                        val qText = q.ifBlank { HUB_QUALITY.find(item.title)?.value.orEmpty() }
-                        val fileAudio = LinkNaming.languageLabel(fileLang)
-                        val titleAudio = LinkNaming.languageLabel(item.title)
-                        val audio = when {
-                            fileAudio.isNotBlank() -> fileAudio
-                            audioLang.isNotBlank() -> audioLang
-                            titleAudio.isNotBlank() -> titleAudio
-                            else -> lang
-                        }
-                        val audioPriority = when {
-                            audio.contains(',') || audio == "Multi" -> 2
-                            audio.startsWith("Hindi") -> 4
-                            else -> 1
-                        }
-                        out += RawStream(
-                            spec.id, "${spec.name} $qText".trim(), url,
-                            url.contains(".m3u8", ignoreCase = true), referer,
-                            releaseHeightOf(qText.ifBlank { item.title }),
-                            audioPriority = audioPriority, audioLabel = audio,
-                            sizeLabel = item.size,
-                            mediaLabel = item.title,
-                        )
-                    }
-                    if (out.size >= MAX_FILE_LINKS) break
-                }
-                if (out.size >= MAX_FILE_LINKS) break
-            }
-            if (out.isNotEmpty()) return out
-        }
-        throw CleanMissException("no file links")
-    }
-
 
     internal const val TITLE_CACHE_TTL_MS = 60 * 60 * 1000L
     internal val titleMetaCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Pair<String, String?>, Long>>()
@@ -1501,8 +1325,6 @@ internal object GatewayKit {
     internal val ORIGIN = Regex("""^https?://[^/]+""")
     internal val MULTI_WORD = Regex("""\b(MULTI|DUAL|DUBBED)\b""")
     internal val FOUR_K_WORD = Regex("""\b4K\b""")
-    internal val HUB_OTHER_LANG =
-        Regex("""english|dual|multi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|japanese|korean|chinese""")
     internal val ARCHIVE_URL = Regex("""\.(?:zip|rar|7z|tar|gz)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
     internal val BTN_CLASS = Regex("""\bbtn\b""")
     internal val PIXELDRAIN_PAGE =
@@ -1520,8 +1342,6 @@ internal object GatewayKit {
     internal val MULTIMOVIES_EMBED_RE =
         Regex("""(?i)(vidrift|vidbolt|vidout|modiplay|iqsmartgames|2embed|vidsrc|streamtape|filemoon|mixdrop|upcloud|streamwish|dood|moviesnexus)""")
     internal val QUALITY_TEXT_RE = Regex("""(?i)\b(2160p|1440p|1080p|720p|480p|4k)\b""")
-    internal val HUB_LANG_RE =
-        Regex("""(?i)\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|dual|multi)\b""")
     internal val DOWNLOAD_HEADING = Regex(
         """(?i)(\d{3,4}p\b|4K|\d+(?:\.\d+)?\s?(?:GB|MB)|/ZiP|/ZIP|\bZIP\b|Batch|Season\s*\d|\bPack\b|DUAL\s*[- ]?AUDIO|HINDI|TAMIL|TELUGU|\bEP(?:\.|ISODE)?\s*\d|S\d{1,2}[\s._-]?E\d{1,3})""",
     )
@@ -1544,7 +1364,6 @@ internal object GatewayKit {
     internal val HEADING_TAG = Regex("""h[1-6]""")
     internal val OG_TITLE = Regex("""<meta\s+property="og:title"\s+content="([^"]+)"""", RegexOption.IGNORE_CASE)
     internal val HTML_TITLE = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
-    internal val HUB_GATEWAY_HOST = Regex("""greenmotors|hubcloud|hubdrive""", RegexOption.IGNORE_CASE)
     internal val HUB_GATEWAY_HOST_ALT = Regex("""greenmotors|hubcdn|hubdrive|hubcloud""", RegexOption.IGNORE_CASE)
     internal val SIZE_TOKEN = Regex("""\d+(?:\.\d+)?\s?(?:GB|MB)""", RegexOption.IGNORE_CASE)
     internal val VCLOUD_EPISODE_TAG = Regex("""(?i)\bS\d{1,2}[\s._-]?E\d{1,3}\b""")

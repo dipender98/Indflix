@@ -1,6 +1,7 @@
 package Test
 
 import com.indstream.kit.GatewayKit
+import com.indstream.resolvers.gateway.FourKHDHubResolver
 
 import com.indstream.StreamEngine
 import kotlin.test.Test
@@ -25,11 +26,11 @@ class FourKHDHubTest {
         val html = "<div class=\"card-grid\">" +
             "<a href=\"/inception-movie-509/\" class=\"movie-card\" aria-label=\"Inception details\">" +
             "<a href=\"https://other.example/x\" class=\"movie-card\" aria-label=\"Other details\">"
-        val cards = GatewayKit.hubParseCards(html, "https://4khdhub.one")
+        val cards = FourKHDHubResolver.hubParseCards(html, "https://4khdhub.one")
         assertEquals(2, cards.size)
         assertEquals("https://4khdhub.one/inception-movie-509/", cards[0].first)
         assertEquals("Inception", cards[0].second)
-        assertTrue(GatewayKit.hubParseCards("<html>empty</html>", "https://4khdhub.one").isEmpty())
+        assertTrue(FourKHDHubResolver.hubParseCards("<html>empty</html>", "https://4khdhub.one").isEmpty())
     }
 
     @Test
@@ -49,7 +50,7 @@ class FourKHDHubTest {
             "<div class=\"episode-links\">" +
             "<a href=\"https://greenmotors.example/?id=drive\">Download HubDrive</a>" +
             "<a href=\"https://greenmotors.example/?id=cloud\">Download HubCloud</a></div></div>"
-        val items = GatewayKit.hub4kItems(html)
+        val items = FourKHDHubResolver.hub4kItems(html)
         assertEquals(1, items.size)
         assertEquals("Show.S04E01.2160p.mkv", items[0].title)
         assertEquals("6.26GB", items[0].size)
@@ -66,31 +67,31 @@ class FourKHDHubTest {
             "<code><span class=\"badge\">1.4GB</span><span class=\"badge\">Hindi, English</span></code></div>" +
             "<div class=\"file-title\"><a class=\"btn\" href=\"https://greenmotors.example/?id=abc\" />" +
             "<a class=\"btn\" href=\"/relative\">rel</a></div></div>"
-        val items = GatewayKit.hub4kItems(html)
+        val items = FourKHDHubResolver.hub4kItems(html)
         assertEquals(1, items.size)
         assertEquals("Show S01E02 (2024) 1080p BluRay", items[0].title)
         assertEquals("1.4GB", items[0].size)
         assertEquals("Hindi, English", items[0].languages)
         assertEquals(listOf("https://greenmotors.example/?id=abc"), items[0].gatewayUrls)
-        assertTrue(GatewayKit.hub4kItems("<html>none</html>").isEmpty())
+        assertTrue(FourKHDHubResolver.hub4kItems("<html>none</html>").isEmpty())
     }
 
     @Test
     fun fourkhdhub_hubLangOf_dualAudio() {
-        assertEquals("Multi", GatewayKit.hubLangOf("Hindi, English"))
-        assertEquals("Multi", GatewayKit.hubLangOf("Hindi, Bengali"))
-        assertEquals("Hindi", GatewayKit.hubLangOf("Hindi"))
-        assertEquals("Multi", GatewayKit.hubLangOf("Dual Audio"))
-        assertEquals("English", GatewayKit.hubLangOf("English"))
-        assertEquals("", GatewayKit.hubLangOf("BluRay exclusive"))
+        assertEquals("Multi", FourKHDHubResolver.hubLangOf("Hindi, English"))
+        assertEquals("Multi", FourKHDHubResolver.hubLangOf("Hindi, Bengali"))
+        assertEquals("Hindi", FourKHDHubResolver.hubLangOf("Hindi"))
+        assertEquals("Multi", FourKHDHubResolver.hubLangOf("Dual Audio"))
+        assertEquals("English", FourKHDHubResolver.hubLangOf("English"))
+        assertEquals("", FourKHDHubResolver.hubLangOf("BluRay exclusive"))
     }
 
     @Test
     fun fourkhdhub_hubLangOf_namesSingleNonHindiLanguages() {
-        assertEquals("Bengali", GatewayKit.hubLangOf("Bengali"))
-        assertEquals("Marathi", GatewayKit.hubLangOf("Marathi"))
-        assertEquals("Tamil", GatewayKit.hubLangOf("Tamil"))
-        assertEquals("Hindi", GatewayKit.hubLangOf("हिन्दी"))
+        assertEquals("Bengali", FourKHDHubResolver.hubLangOf("Bengali"))
+        assertEquals("Marathi", FourKHDHubResolver.hubLangOf("Marathi"))
+        assertEquals("Tamil", FourKHDHubResolver.hubLangOf("Tamil"))
+        assertEquals("Hindi", FourKHDHubResolver.hubLangOf("हिन्दी"))
     }
 
     @Test
