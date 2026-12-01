@@ -53,16 +53,6 @@ object RecoverResolver : ProviderResolver {
         GatewayKit.resolveRecoverFiles(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
-object ApiDownloadsResolver : ProviderResolver {
-    override val id = "7movies"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "api downloads"
-    override val missMessage = "api downloads returned no files (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        GatewayKit.resolveApiDownloads(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
-}
-
 object Movies4uResolver : ProviderResolver {
     override val id = "movies4u"
     override val needsEpisodeGuard = false

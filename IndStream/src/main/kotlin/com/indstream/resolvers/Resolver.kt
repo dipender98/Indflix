@@ -3,6 +3,7 @@ package com.indstream.resolvers
 import com.indstream.RawStream
 import com.indstream.ServerIdType
 import com.indstream.ServerSpec
+import com.indstream.resolvers.gateway.ApiDownloadsResolver
 
 /**
  * Everything a resolver needs to answer a request.
