@@ -15,7 +15,6 @@ import com.indstream.HttpKit
 import com.indstream.LinkNaming
 import com.indstream.RawStream
 import com.indstream.ServerSpec
-import com.indstream.StreamEngine
 import com.indstream.TitleMatch
 import com.indstream.TmdbService
 // Shared anime (animeworld/hianime/tooniboy) parsing and resolution helpers.
@@ -510,7 +509,7 @@ internal object AnimeKit {
             val masterUrl = animePlayerStream(playerId)
             if (masterUrl != null) {
                 val playReferer = "$ANIME_PLAYER/"
-                val (label, height) = StreamEngine.probeAudioHeight(masterUrl, playReferer)
+                val (label, height) = probeAudioHeight(masterUrl, playReferer)
                 if (height !in 1..719) {
                     out += RawStream(
                         serverId = spec.id, serverName = spec.name,
@@ -555,7 +554,7 @@ internal object AnimeKit {
     ): RawStream? {
         val playerId = animeRavokId(pageHtml) ?: return null
         val masterUrl = resolvePlayerApi(RAVOK_PLAYER, playerId, "$RAVOK_PLAYER/") ?: return null
-        val (label, height) = StreamEngine.probeAudioHeight(masterUrl, "$RAVOK_PLAYER/")
+        val (label, height) = probeAudioHeight(masterUrl, "$RAVOK_PLAYER/")
         if (height in 1..719) return null
         return RawStream(
             serverId = spec.id, serverName = "${spec.name} playX",

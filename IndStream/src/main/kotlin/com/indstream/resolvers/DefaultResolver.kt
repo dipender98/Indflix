@@ -22,6 +22,8 @@ import com.lagradost.cloudstream3.utils.loadExtractor
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jsoup.Jsoup
 
+import com.indstream.kit.probeAudioHeight
+import com.indstream.kit.probeAudioInlineHeight
 /**
  * Generic fallback resolver: JSON API path, then embed fetch + unwrap + direct harvest,
  * extractor registry, JS harvest and video tag. Used when no specific resolver is registered.
@@ -73,7 +75,7 @@ object DefaultResolver : ProviderResolver {
         if (direct.isNotEmpty()) {
             Log.d("IndStream", "${spec.id}: direct harvest found ${direct.size} urls")
             val result = direct.map { url ->
-                val (label, h) = StreamEngine.probeAudioHeight(url, referer)
+                val (label, h) = probeAudioHeight(url, referer)
                 val dash = url.contains(".mpd", ignoreCase = true)
                 RawStream(spec.id, spec.name, url, url.contains(".m3u8", ignoreCase = true) || dash, referer, h,
                     audioLabel = label, isDash = dash)
@@ -100,7 +102,7 @@ object DefaultResolver : ProviderResolver {
                 file.url.trim().takeIf { it.isNotBlank() }?.let { SubtitleKit.Track(file.lang, it) }
             }.distinctBy { it.url }
             val result = regLinks.map { link ->
-                val (label, h) = StreamEngine.probeAudioHeight(link.url, link.referer)
+                val (label, h) = probeAudioHeight(link.url, link.referer)
                 val dash = link.type == ExtractorLinkType.DASH || link.url.contains(".mpd", ignoreCase = true)
                 RawStream(spec.id, spec.name, link.url, link.type == ExtractorLinkType.M3U8 || dash, link.referer,
                     ManifestKit.maxQuality(link.quality, h),
@@ -116,7 +118,7 @@ object DefaultResolver : ProviderResolver {
         if (jsUrls.isNotEmpty()) {
             Log.d("IndStream", "${spec.id}: js harvest found ${jsUrls.size} urls")
             val result = jsUrls.map { url ->
-                val (label, h) = StreamEngine.probeAudioHeight(url, referer)
+                val (label, h) = probeAudioHeight(url, referer)
                 val dash = url.contains(".mpd", ignoreCase = true)
                 RawStream(spec.id, spec.name, url, url.contains(".m3u8", ignoreCase = true) || dash, referer, h,
                     audioLabel = label, isDash = dash)
@@ -130,7 +132,7 @@ object DefaultResolver : ProviderResolver {
         val videoSrc = harvestVideoSource(unwrapped, embedUrl)
         if (videoSrc != null) {
             Log.d("IndStream", "${spec.id}: video tag found: $videoSrc")
-            val (label, h) = StreamEngine.probeAudioHeight(videoSrc, referer)
+            val (label, h) = probeAudioHeight(videoSrc, referer)
             Reporting.okServer(spec, start, "video tag", 1)
             val dash = videoSrc.contains(".mpd", ignoreCase = true)
             return listOf(RawStream(spec.id, spec.name, videoSrc, videoSrc.contains(".m3u8", ignoreCase = true) || dash, referer, h,
@@ -178,8 +180,8 @@ object DefaultResolver : ProviderResolver {
             val url = masterUrl ?: ""
             val isHls = inlineManifest != null || url.contains(".m3u8", ignoreCase = true)
             val (label, height) = when {
-                inlineManifest != null -> StreamEngine.probeAudioInlineHeight(inlineManifest)
-                isHls && url.isNotBlank() -> StreamEngine.probeAudioHeight(url, referer)
+                inlineManifest != null -> probeAudioInlineHeight(inlineManifest)
+                isHls && url.isNotBlank() -> probeAudioHeight(url, referer)
                 else -> "" to 0
             }
             out.add(RawStream(

@@ -14,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+import com.indstream.kit.heightHintOf
 class BingrTest {
 
     @Test
@@ -78,12 +79,12 @@ class BingrTest {
 
     @Test
     fun bingr_heightHintOf_labels() {
-        assertEquals(1080, StreamEngine.heightHintOf("1080p"))
-        assertEquals(2160, StreamEngine.heightHintOf("2160p"))
-        assertEquals(2160, StreamEngine.heightHintOf("4K"))
-        assertEquals(720, StreamEngine.heightHintOf("720p"))
-        assertEquals(0, StreamEngine.heightHintOf("ORG"))
-        assertEquals(0, StreamEngine.heightHintOf(""))
+        assertEquals(1080, heightHintOf("1080p"))
+        assertEquals(2160, heightHintOf("2160p"))
+        assertEquals(2160, heightHintOf("4K"))
+        assertEquals(720, heightHintOf("720p"))
+        assertEquals(0, heightHintOf("ORG"))
+        assertEquals(0, heightHintOf(""))
     }
 
     @Test

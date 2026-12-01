@@ -6,6 +6,7 @@ import com.indstream.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+import com.indstream.kit.FastStartCache
 class GdMirrorCacheTest {
     private fun gd(url: String) = RawStream(
         serverId = "gdmirror",
@@ -17,12 +18,12 @@ class GdMirrorCacheTest {
     @Test
     fun freshGdLinksReplaceInvalidatedTokens() {
         val key = "gdmirror-cache-test"
-        StreamEngine.FastStartCache.put(key, listOf(gd("https://cdn.test/old/master.m3u8?t=old")))
-        StreamEngine.FastStartCache.put(key, listOf(gd("https://cdn.test/new/master.m3u8?t=new")))
+        FastStartCache.put(key, listOf(gd("https://cdn.test/old/master.m3u8?t=old")))
+        FastStartCache.put(key, listOf(gd("https://cdn.test/new/master.m3u8?t=new")))
 
         assertEquals(
             listOf("https://cdn.test/new/master.m3u8?t=new"),
-            StreamEngine.FastStartCache.get(key)?.map { it.url },
+            FastStartCache.get(key)?.map { it.url },
         )
     }
 }

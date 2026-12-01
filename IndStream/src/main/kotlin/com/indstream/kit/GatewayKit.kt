@@ -147,7 +147,7 @@ internal object GatewayKit {
                 serverId = spec.id, serverName = spec.name, url = url,
                 isM3u8 = url.contains(".m3u8", true),
                 referer = "https://vidout.pages.dev/",
-                qualityHint = StreamEngine.heightHintOf(url),
+                qualityHint = heightHintOf(url),
                 extraHeaders = mapOf("Referer" to "https://vidout.pages.dev/"),
             )
         }

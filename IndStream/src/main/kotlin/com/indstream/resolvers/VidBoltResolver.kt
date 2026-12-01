@@ -12,6 +12,7 @@ import com.indstream.kit.catching
 import com.indstream.kit.fetchText
 import com.indstream.kit.manifestAudioLabel
 
+import com.indstream.kit.heightHintOf
 object VidBoltResolver : ProviderResolver {
 
     override val id = "vidbolt"
@@ -84,7 +85,7 @@ object VidBoltResolver : ProviderResolver {
                 val master = src.master.takeIf { it.contains("#EXTM3U") || it.contains("<MPD", true) }
                 val playlist = ManifestKit.parseMaster(master, src.url)
                 val manifestDash = master?.contains("<MPD", ignoreCase = true) == true
-                val height = StreamEngine.heightHintOf(src.quality).takeIf { it > 0 }
+                val height = heightHintOf(src.quality).takeIf { it > 0 }
                     ?: ManifestKit.bestHeightOf(master, src.url)
                 if (height in 1..719) continue
                 val audioRaw = src.language.takeUnless { it.contains("sub", true) }.orEmpty()

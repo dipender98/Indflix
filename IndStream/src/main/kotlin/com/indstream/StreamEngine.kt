@@ -3,6 +3,7 @@ package com.indstream
 
 import android.util.Log
 import com.indstream.kit.Reporting
+import com.indstream.kit.FastStartCache
 import com.indstream.kit.catching
 import com.indstream.kit.manifestAudioLabel
 import com.indstream.kit.fetchText
@@ -43,7 +44,6 @@ object StreamEngine {
     private const val SUBTITLE_PROBE_CONCURRENCY = 6
     private const val SUBTITLE_PROBE_TIMEOUT_MS = 2_500L
 
-    private val HEIGHT_HINT = Regex("""(\d{3,4})[pP]""")
 
 
     data class SubjectRef(
@@ -672,27 +672,6 @@ object StreamEngine {
     }
 
 
-    internal suspend fun probeAudioHeight(url: String, referer: String?): Pair<String, Int> {
-        val isAdaptive = url.contains(".m3u8", ignoreCase = true) || url.contains(".mpd", ignoreCase = true)
-        if (!isAdaptive) return "" to 0
-        val text = withTimeoutOrNull(3000L) {
-            catching { app.get(url, timeout = 3, headers = mapOf("Referer" to (referer ?: ""))).text }.getOrNull()
-        } ?: return "" to 0
-        val height = ManifestKit.bestHeightOf(text, url)
-        val master = ManifestKit.parseMaster(text, url)
-        val tracks = SubtitleKit.fromMaster(master, url)
-        if (tracks.isNotEmpty()) FastStartCache.putSubtitles(url, tracks)
-        FastStartCache.markSubtitlesProbed(url)
-        val label = manifestAudioLabel(text)
-        val langs = master?.audio?.map { r -> "lang=${r.language ?: "none"} name=${r.name}" }.orEmpty()
-        Log.d("IndStream", "probeAudioHeight url=${url.take(80)} label=$label height=$height renditions=$langs")
-        return label to height
-    }
-
-    internal fun probeAudioInlineHeight(manifestText: String?): Pair<String, Int> {
-        if (manifestText.isNullOrBlank()) return "" to 0
-        return manifestAudioLabel(manifestText) to ManifestKit.bestHeightOf(manifestText, "")
-    }
 
 
     /** Kept for IndStreamPlugin; delegates to the MovieBox resolver's token store. */
@@ -758,14 +737,6 @@ object StreamEngine {
 
 
 
-    internal fun heightHintOf(text: String): Int {
-        HEIGHT_HINT.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
-        return when {
-            text.contains("4k", true) || text.contains("2160", true) -> 2160
-            text.contains("1440", true) -> 1440
-            else -> 0
-        }
-    }
 
     private fun validMediaUrl(value: String): Boolean {
         val uri = runCatching { java.net.URI(value.trim()) }.getOrNull() ?: return false
@@ -822,121 +793,6 @@ object StreamEngine {
     private val lastFarmProbeAt = java.util.concurrent.atomic.AtomicLong(0L)
     private const val FARM_REPROBE_COOLDOWN_MS = 15_000L
 
-    object FastStartCache {
-        private const val TTL_MS = 5 * 60 * 1000L
-        private const val MAX_ENTRIES = 64
-        private const val MAX_SUBTITLE_ENTRIES = 256
-        private data class Entry(val streams: List<RawStream>, val expiresAt: Long)
-        private val map = java.util.concurrent.ConcurrentHashMap<String, Entry>()
-        private val subtitles = java.util.concurrent.ConcurrentHashMap<String, List<SubtitleKit.Track>>()
-        private val subtitleProbes = java.util.concurrent.ConcurrentHashMap<String, Long>()
-
-        fun key(tmdbId: Int, type: String, season: Int, episode: Int) = "$tmdbId|$type|$season|$episode"
-
-        fun get(key: String): List<RawStream>? {
-            val e = map[key] ?: return null
-            if (System.currentTimeMillis() > e.expiresAt) { map.remove(key); return null }
-            return e.streams
-        }
-
-        fun ageMs(key: String): Long {
-            val e = map[key] ?: return -1L
-            return (System.currentTimeMillis() - (e.expiresAt - TTL_MS)).coerceAtLeast(0)
-        }
-
-        fun put(key: String, streams: List<RawStream>) {
-            if (streams.isEmpty()) return
-            val now = System.currentTimeMillis()
-            map.compute(key) { _, e ->
-                val existing = e?.takeIf { now <= it.expiresAt }?.streams.orEmpty()
-                // GD mirror tokens are single-use: issuing a new link invalidates the old one.
-                val kept = if (streams.any { it.serverId.equals("gdmirror", true) }) {
-                    existing.filterNot { it.serverId.equals("gdmirror", true) }
-                } else existing
-                Entry((kept + streams).distinctBy { it.url }, now + TTL_MS)
-            }
-            if (map.size > MAX_ENTRIES) {
-                map.entries.removeIf { now > it.value.expiresAt }
-                while (map.size > MAX_ENTRIES) {
-                    map.entries.minByOrNull { it.value.expiresAt }
-                        ?.let { map.remove(it.key) } ?: break
-                }
-            }
-        }
-
-        fun patchLabels(key: String, labels: Map<String, String>) {
-            if (labels.isEmpty()) return
-            val now = System.currentTimeMillis()
-            map.computeIfPresent(key) { _, e ->
-                if (now > e.expiresAt) e
-                else Entry(
-                    e.streams.map { s ->
-                        labels[s.url]?.takeIf { it.isNotBlank() }?.let { s.copy(audioLabel = it) } ?: s
-                    },
-                    e.expiresAt,
-                )
-            }
-        }
-
-        fun patchManifests(key: String, manifests: Map<String, String>) {
-            if (manifests.isEmpty()) return
-            val now = System.currentTimeMillis()
-            map.computeIfPresent(key) { _, e ->
-                if (now > e.expiresAt) e
-                else Entry(
-                    e.streams.map { s ->
-                        val text = manifests[s.url]?.takeIf { it.isNotBlank() }
-                        if (text != null && s.inlineManifest.isNullOrBlank()) s.copy(inlineManifest = text) else s
-                    },
-                    e.expiresAt,
-                )
-            }
-        }
-
-        fun patchHeights(key: String, heights: Map<String, Int>) {
-            if (heights.isEmpty()) return
-            val now = System.currentTimeMillis()
-            map.computeIfPresent(key) { _, e ->
-                if (now > e.expiresAt) e
-                else Entry(
-                    e.streams.map { s ->
-                        val h = heights[s.url] ?: return@map s
-                        if (h > s.qualityHint) s.copy(qualityHint = h) else s
-                    },
-                    e.expiresAt,
-                )
-            }
-        }
-
-        fun subtitlesFor(url: String): List<SubtitleKit.Track> = subtitles[url].orEmpty()
-
-        fun subtitlesProbed(url: String): Boolean {
-            val at = subtitleProbes[url] ?: return false
-            if (System.currentTimeMillis() - at > TTL_MS) {
-                subtitleProbes.remove(url)
-                return false
-            }
-            return true
-        }
-
-        fun markSubtitlesProbed(url: String) {
-            if (url.isBlank()) return
-            subtitleProbes[url] = System.currentTimeMillis()
-            while (subtitleProbes.size > MAX_SUBTITLE_ENTRIES * 2) {
-                val oldest = subtitleProbes.minByOrNull { it.value }?.key ?: break
-                subtitleProbes.remove(oldest)
-            }
-        }
-
-        fun putSubtitles(url: String, tracks: List<SubtitleKit.Track>) {
-            if (url.isBlank() || tracks.isEmpty()) return
-            subtitles[url] = tracks
-            while (subtitles.size > MAX_SUBTITLE_ENTRIES) {
-                val oldest = subtitles.keys.firstOrNull() ?: break
-                subtitles.remove(oldest)
-            }
-        }
-    }
 
     const val FAST_START_MAX_MS: Long = 45_000L
 

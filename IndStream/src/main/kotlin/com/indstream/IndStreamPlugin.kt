@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.selects.select
 
+import com.indstream.kit.FastStartCache
 @CloudstreamPlugin
 class IndStream : Plugin() {
     override fun load(context: Context) {
@@ -628,7 +629,7 @@ class IndStreamProvider : MainAPI() {
             d
         }
         val originalLangNow: () -> String? = { originalLangRef.get() }
-        val cacheKey = if (tmdbId > 0) StreamEngine.FastStartCache.key(tmdbId, type, season, episode)
+        val cacheKey = if (tmdbId > 0) FastStartCache.key(tmdbId, type, season, episode)
         else "imdb:${urlImdb ?: "none"}|$type|$season|$episode"
         val imdbDeferred = fastStartScope.async {
             if (!needsImdb) return@async urlImdb
@@ -645,10 +646,10 @@ class IndStreamProvider : MainAPI() {
 
         val liveFarm = inFlightFarms[cacheKey]?.takeIf { it.job.isActive }?.job
         val warm = liveFarm ?: warmFarms[cacheKey]
-        val cached = StreamEngine.FastStartCache.get(cacheKey)
+        val cached = FastStartCache.get(cacheKey)
         if (cached != null && cached.isNotEmpty()) {
             android.util.Log.i("IndStream", "TAP#$tap replay from FastStartCache " +
-                "(age=${StreamEngine.FastStartCache.ageMs(cacheKey)}ms, ${cached.size} streams, " +
+                "(age=${FastStartCache.ageMs(cacheKey)}ms, ${cached.size} streams, " +
                 "farmStillRunning=${warm != null})")
             val replayPushed = Collections.synchronizedSet(HashSet<String>())
             cached.forEach { replayPushed += it.url }
@@ -667,7 +668,7 @@ class IndStreamProvider : MainAPI() {
                 val fillStart = System.currentTimeMillis()
                 while (warm.isActive && System.currentTimeMillis() - fillStart < StreamEngine.LIVE_FILL_MS) {
                     delay(250)
-                    val grown = StreamEngine.FastStartCache.get(cacheKey)
+                    val grown = FastStartCache.get(cacheKey)
                     val fresh = grown?.filter { replayPushed.add(it.url) } ?: emptyList()
                     if (fresh.isNotEmpty()) StreamEngine.emit(
                         fresh,
@@ -677,7 +678,7 @@ class IndStreamProvider : MainAPI() {
                         onSubtitle = subtitleSink::emit,
                     )
                 }
-                val grown = StreamEngine.FastStartCache.get(cacheKey)
+                val grown = FastStartCache.get(cacheKey)
                 val fresh = grown?.filter { replayPushed.add(it.url) } ?: emptyList()
                 if (fresh.isNotEmpty()) StreamEngine.emit(
                     fresh,
@@ -710,7 +711,7 @@ class IndStreamProvider : MainAPI() {
                 }
                 val joined = Collections.synchronizedSet(HashSet<String>())
                 suspend fun tail(): Boolean {
-                    val fresh = StreamEngine.FastStartCache.get(cacheKey)
+                    val fresh = FastStartCache.get(cacheKey)
                         ?.filter { joined.add(it.url) }.orEmpty()
                     if (fresh.isEmpty()) return false
                     StreamEngine.emit(
@@ -747,7 +748,7 @@ class IndStreamProvider : MainAPI() {
         suspend fun emitBatch(sid: String, streams: List<RawStream>) {
             val fresh = streams.filter { it.url.isNotBlank() && pushedUrls.add(it.url) }
             if (fresh.isEmpty()) return
-            StreamEngine.FastStartCache.put(cacheKey, fresh)
+            FastStartCache.put(cacheKey, fresh)
             if (!windowOpen.get()) {
                 fastStartScope.launch { StreamEngine.warmAudioLabels(fresh, cacheKey) }
                 return
@@ -759,9 +760,9 @@ class IndStreamProvider : MainAPI() {
                 { emitted.incrementAndGet(); callback(it) },
                 originalLangNow(),
                 onSubtitle = subtitleSink::emit,
-                onResolved = { labels -> StreamEngine.FastStartCache.patchLabels(cacheKey, labels) },
-                onManifest = { manifests -> StreamEngine.FastStartCache.patchManifests(cacheKey, manifests) },
-                onHeight = { heights -> StreamEngine.FastStartCache.patchHeights(cacheKey, heights) },
+                onResolved = { labels -> FastStartCache.patchLabels(cacheKey, labels) },
+                onManifest = { manifests -> FastStartCache.patchManifests(cacheKey, manifests) },
+                onHeight = { heights -> FastStartCache.patchHeights(cacheKey, heights) },
             )
         }
 
@@ -835,15 +836,15 @@ class IndStreamProvider : MainAPI() {
     }
 
     private fun prewarm(tmdbId: Int, imdbId: String?, type: String) {
-        val key = if (tmdbId > 0) StreamEngine.FastStartCache.key(tmdbId, type, -1, -1)
+        val key = if (tmdbId > 0) FastStartCache.key(tmdbId, type, -1, -1)
         else "imdb:${imdbId ?: "none"}|$type|-1|-1"
         if (!prewarmed.add(key)) return
-        if (StreamEngine.FastStartCache.get(key) != null) return
+        if (FastStartCache.get(key) != null) return
         val job = fastStartScope.launch {
             try {
                 StreamEngine.resolveRealtime(tmdbId, type, -1, -1, imdbId, imdbIdProvider = { imdbId }) { _, streams ->
                     if (streams.isNotEmpty()) {
-                        StreamEngine.FastStartCache.put(key, streams)
+                        FastStartCache.put(key, streams)
                         StreamEngine.warmAudioLabels(streams, key)
                         StreamEngine.cacheSubtitles(streams)
                     }
@@ -854,7 +855,7 @@ class IndStreamProvider : MainAPI() {
                     if (id2 != null) {
                         StreamEngine.resolveRealtime(id2, type, -1, -1, imdbId, tmdbOnly = true) { _, streams ->
                             if (streams.isNotEmpty()) {
-                                StreamEngine.FastStartCache.put(key, streams)
+                                FastStartCache.put(key, streams)
                                 StreamEngine.warmAudioLabels(streams, key)
                                 StreamEngine.cacheSubtitles(streams)
                             }
