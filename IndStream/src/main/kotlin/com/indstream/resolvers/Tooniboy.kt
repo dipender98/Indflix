@@ -1,4 +1,4 @@
-package com.indstream
+package com.indstream.resolvers
 import com.indstream.AnimeKit
 import com.indstream.resolvers.GdMirrorResolver
 import com.indstream.manifestAudioLabel
@@ -15,6 +15,16 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+import com.indstream.AbyssProxy
+import com.indstream.CleanMissException
+import com.indstream.HttpKit
+import com.indstream.LinkNaming
+import com.indstream.ManifestKit
+import com.indstream.PlaybackHeaders
+import com.indstream.RawStream
+import com.indstream.ServerSpec
+import com.indstream.TitleMatch
+import com.indstream.TmdbService
 /**
  * Tooniboy exposes a small JSON search API and one page per episode/movie.
  * Supported mirrors resolve to verified HLS or loopback MP4 streams.
@@ -492,4 +502,14 @@ object Tooniboy {
         "Accept" to "application/json, text/plain, */*",
         "Referer" to REFERER,
     )
+}
+
+object TooniboyResolver : ProviderResolver {
+    override val id = "tooniboy"
+    override val needsEpisodeGuard = true
+    override val missIsClean = true
+    override val stageLabel = "tooniboy mirrors hls"
+    override val missMessage = "tooniboy returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
+        Tooniboy.resolve(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }

@@ -1,4 +1,4 @@
-package com.indstream
+package com.indstream.resolvers
 
 import android.util.Base64
 import com.lagradost.cloudstream3.app
@@ -11,6 +11,11 @@ import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+import com.indstream.RawStream
+import com.indstream.SubtitleKit
+import com.indstream.TitleMatch
+import com.indstream.TmdbService
+import com.indstream.WasmByteMixer
 /**
  * Exposes a stable JSON catalogue plus third-party embeds. The embeds hide playlists
  * behind two layers: the API token is AES encrypted, and the resulting HLS playlists
@@ -310,3 +315,14 @@ object MultiNime {
         return out
     }
 }
+
+object MultiNimeResolver : ProviderResolver {
+    override val id = "multinime"
+    override val needsEpisodeGuard = false
+    override val missIsClean = true
+    override val stageLabel = "multinime flixcloud"
+    override val missMessage = "multinime returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
+        MultiNime.resolve(ctx.tmdbId, ctx.type, ctx.season, ctx.episode, ctx.spec.name)
+}
+

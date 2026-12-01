@@ -10,6 +10,7 @@ import com.indstream.resolvers.GdMirrorResolver
 import com.indstream.resolvers.VidriftResolver
 import com.indstream.resolvers.MovieBoxResolver
 import com.indstream.resolvers.DefaultResolver
+import com.indstream.resolvers.StremioNuvioAddons
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.network.CloudflareKiller

@@ -1,7 +1,8 @@
-package com.indstream
+package com.indstream.resolvers
 
 import android.content.Context
 import com.indstream.RawStream
+import com.indstream.ServerSpeed
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -10,6 +11,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
+import com.indstream.HttpKit
+import com.indstream.kit.Reporting
+import com.indstream.LinkNaming
+import com.indstream.ServerIdType
+import com.indstream.ServerSpec
+import com.indstream.Settings
 /**
  * Stremio-compatible addon support. Nuvio uses the same manifest and stream protocol, so both
  * are handled by the same parser.
@@ -408,3 +415,21 @@ object StremioNuvioAddons {
         return out
     }
 }
+
+object AddonResolver : ProviderResolver {
+    override val id = StremioNuvioAddons.SERVER_ID
+    override val needsEpisodeGuard = true
+    override val missIsClean = true
+    override val stageLabel = "addon manifests"
+    override val missMessage = "addons returned no playable streams (soft miss, no breaker trip)"
+
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> {
+        val addonId = ctx.imdbId?.trim()?.takeIf { it.startsWith("tt") }
+        if (addonId == null) {
+            Reporting.failServer(ctx.spec, "IMDB id unavailable for addon lookup (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        return StremioNuvioAddons.resolve(addonId, ctx.type, ctx.season, ctx.episode)
+    }
+}
+

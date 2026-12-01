@@ -44,6 +44,7 @@ import com.indstream.foryou.AiService
 import com.indstream.foryou.ForYouEngine
 import com.indstream.foryou.ForYouRefresh
 import com.indstream.foryou.SimklHistory
+import com.indstream.resolvers.StremioNuvioAddons
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

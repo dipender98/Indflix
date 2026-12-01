@@ -1,7 +1,7 @@
 package Test
 
 import com.indstream.ServerFarm
-import com.indstream.StremioNuvioAddons
+import com.indstream.resolvers.StremioNuvioAddons
 import com.indstream.resolvers.ResolverRegistry
 import kotlin.test.Test
 import kotlin.test.assertEquals

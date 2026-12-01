@@ -1,4 +1,4 @@
-package com.indstream
+package com.indstream.resolvers
 
 import com.lagradost.cloudstream3.app
 import java.net.URLEncoder
@@ -6,6 +6,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 
+import com.indstream.CleanMissException
+import com.indstream.HttpKit
+import com.indstream.RawStream
+import com.indstream.SearchRank
+import com.indstream.ServerSpec
+import com.indstream.TmdbService
 object Toonix {
     private const val BASE = "https://toonix.bond"
     private const val REFERER = "$BASE/"
@@ -180,3 +186,17 @@ object Toonix {
         return shared.toDouble() / maxOf(1, a.split(' ').size)
     }
 }
+
+object ToonixResolver : ProviderResolver {
+    override val id = "toonix"
+    override val needsEpisodeGuard = false
+    override val missIsClean = true
+    override val stageLabel = "toonix payload"
+    override val missMessage = "toonix returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> {
+        val title = TmdbService.fetchMeta(ctx.tmdbId, ctx.type)?.name
+            ?: throw CleanMissException("no title for tmdb=${ctx.tmdbId} (title-keyed API)")
+        return Toonix.resolve(ctx.spec, title, ctx.type, ctx.season, ctx.episode)
+    }
+}
+

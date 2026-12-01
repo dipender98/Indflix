@@ -1,7 +1,7 @@
 package Test
 
 import com.indstream.ServerFarm
-import com.indstream.Tooniboy
+import com.indstream.resolvers.Tooniboy
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking

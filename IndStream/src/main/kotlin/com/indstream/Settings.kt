@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import com.indstream.foryou.AppSession
 import com.indstream.foryou.ForYouRefresh
+import com.indstream.resolvers.StremioNuvioAddons
 
 object Settings {
 

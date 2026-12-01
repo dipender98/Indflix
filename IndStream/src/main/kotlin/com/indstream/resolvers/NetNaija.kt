@@ -1,4 +1,4 @@
-package com.indstream
+package com.indstream.resolvers
 
 import com.lagradost.cloudstream3.app
 import java.net.URLEncoder
@@ -7,6 +7,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
+import com.indstream.Base64Kit
+import com.indstream.HttpKit
+import com.indstream.LinkNaming
+import com.indstream.RawStream
+import com.indstream.ServerSpec
+import com.indstream.TmdbService
 object NetNaija {
     private const val BASE = "https://h5-api.aoneroom.com"
     private const val H5 = "https://h5.aoneroom.com"
@@ -246,3 +252,14 @@ object NetNaija {
         return LinkNaming.languageNameOrNull(bracket).orEmpty()
     }
 }
+
+object NetNaijaResolver : ProviderResolver {
+    override val id = "netnaija"
+    override val needsEpisodeGuard = false
+    override val missIsClean = true
+    override val stageLabel = "netnaija api"
+    override val missMessage = "netnaija returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
+        NetNaija.resolve(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+}
+
