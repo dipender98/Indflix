@@ -3,16 +3,6 @@ package com.indstream.resolvers
 import com.indstream.kit.GatewayKit
 import com.indstream.RawStream
 
-object Movies4uResolver : ProviderResolver {
-    override val id = "movies4u"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "movies4u lookup files"
-    override val missMessage = "movies4u returned no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        GatewayKit.resolveMovies4u(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
-}
-
 object MultiMoviesResolver : ProviderResolver {
     override val id = "multimovies"
     override val needsEpisodeGuard = false

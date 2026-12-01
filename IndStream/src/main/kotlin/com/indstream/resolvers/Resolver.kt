@@ -7,6 +7,7 @@ import com.indstream.resolvers.gateway.BollyflixResolver
 import com.indstream.resolvers.gateway.FourKHDHubResolver
 import com.indstream.resolvers.gateway.FslResolver
 import com.indstream.resolvers.gateway.HDHub4uResolver
+import com.indstream.resolvers.gateway.Movies4uResolver
 import com.indstream.resolvers.gateway.HindMoviezResolver
 import com.indstream.resolvers.gateway.MoviesDriveResolver
 import com.indstream.resolvers.gateway.SevenMoviesResolver
