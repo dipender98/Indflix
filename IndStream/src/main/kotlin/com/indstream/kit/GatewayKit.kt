@@ -723,57 +723,6 @@ internal object GatewayKit {
 
 
 
-    internal suspend fun resolveRotatorFiles(
-        spec: ServerSpec,
-        tmdbId: Int,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream> {
-        val (title, year) = titleYear(tmdbId, type)
-        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
-        val base = Domains.base("hdhub4u") ?: "https://new8.hdhub4u.cl"
-        val search = fetchText("$base/search/${enc(title).replace("+", "%20")}/", base)
-            ?: throw CleanMissException("no search answer")
-        val posts = rankedHits(ariaHits(search, base), title, year)
-        if (posts.isEmpty()) throw CleanMissException("no match")
-        val out = mutableListOf<RawStream>()
-        for (postUrl in posts) {
-            val post = fetchText(postUrl, base) ?: continue
-            if (!hubPostYearOk(post, year)) continue
-            val anchors = Jsoup.parse(post, postUrl).select("a[href]").mapNotNull { a ->
-                val href = a.attr("abs:href").trim()
-                if (!HUB_GATEWAY_HOST_ALT.containsMatchIn(href)) {
-                    return@mapNotNull null
-                }
-                href to a.text().trim()
-            }.filter { !it.second.contains("watch", ignoreCase = true) }.distinctBy { it.first }
-            val links = episodeOrSeason(anchors, { "${it.second} ${it.first}" }, type, season, episode)
-                .sortedByDescending { releaseHeightOf(it.second) }
-                .take(8)
-            val language = releaseLanguageOf(post)
-            for ((href, label) in links) {
-                val hosts = if (href.contains("greenmotors", ignoreCase = true)) {
-                    val gateway = fetchText(href, postUrl) ?: continue
-                    val archive = rotatorTarget(gateway)
-                        ?: jsRedirectTarget(gateway)?.let { relUrl(href, it) }
-                        ?: continue
-                    val archivePage = fetchText(archive, href) ?: continue
-                    fileHostLinks(archivePage, archive)
-                } else {
-                    listOf(href to label)
-                }
-                out += hostStreams(
-                    spec, hosts, label, postUrl,
-                    releaseLanguageOf(label).ifBlank { language }, normalizeSizeToken(label),
-                )
-            }
-            if (out.isNotEmpty()) return out.distinctBy { it.url }
-        }
-        throw CleanMissException("no file links")
-    }
-
-
     internal data class FileGroup(val heading: String, val links: List<String>)
 
     /** Splits a download page into "heading -> file host links" groups (h4/h5 followed by a buttons div). */

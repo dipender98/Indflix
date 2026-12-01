@@ -3,16 +3,6 @@ package com.indstream.resolvers
 import com.indstream.kit.GatewayKit
 import com.indstream.RawStream
 
-object RotatorResolver : ProviderResolver {
-    override val id = "hdhub4u"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "rotator archive files"
-    override val missMessage = "rotator archive returned no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        GatewayKit.resolveRotatorFiles(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
-}
-
 object Movies4uResolver : ProviderResolver {
     override val id = "movies4u"
     override val needsEpisodeGuard = false
