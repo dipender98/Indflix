@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.selects.select
 
+import com.indstream.resolvers.MovieBoxResolver
 import com.indstream.kit.FastStartCache
 @CloudstreamPlugin
 class IndStream : Plugin() {
@@ -38,7 +39,7 @@ class IndStream : Plugin() {
         LocalStreamBridge.prewarm()
         ManifestLanguageProxy.prewarm()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            HttpKit.attempt { StreamEngine.prewarmMovieBoxToken() }
+            HttpKit.attempt { MovieBoxResolver.prewarmMovieBoxToken() }
         }
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching { SimklHistory.refresh() }

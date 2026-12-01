@@ -11,11 +11,7 @@ import com.indstream.kit.isImageSegment
 import com.indstream.kit.passesQualityFloor
 import com.indstream.resolvers.ResolverRegistry
 import com.indstream.resolvers.ResolveContext
-import com.indstream.resolvers.VidBoltResolver
-import com.indstream.resolvers.GdMirrorResolver
-import com.indstream.resolvers.VidriftResolver
-import com.indstream.resolvers.MovieBoxResolver
-import com.indstream.resolvers.DefaultResolver
+import com.indstream.resolvers.ResolveSupport
 import com.indstream.resolvers.StremioNuvioAddons
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
@@ -627,48 +623,10 @@ object StreamEngine {
         season: Int,
         episode: Int,
         keyType: ServerIdType = spec.idType,
-    ): List<RawStream> {
-        val start = System.currentTimeMillis()
-        val id = if (keyType == ServerIdType.IMDB)
-            (imdbId ?: throw CleanMissException("${spec.id}: IMDB id unavailable (TMDB lookup miss) - host stays in farm"))
-        else tmdbId.toString()
-
-
-        val embedUrl = if (type == "movie") ServerFarm.buildMovieUrl(spec, id)
-        else ServerFarm.buildTvUrl(spec, id, season, episode)
-        val referer = spec.referer ?: embedUrl.substringBefore("?")
-
-        if (spec.animeOnly && !isAnimationTitle(tmdbId, type)) {
-            Reporting.failServer(spec, "not an animation title (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-
-        val resolver = ResolverRegistry[spec.id]
-        if (resolver != null) {
-            if (resolver.needsEpisodeGuard && type != "movie" && (season <= 0 || episode <= 0)) {
-                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
-                return emptyList()
-            }
-            val result = resolver.resolve(
-                ResolveContext(spec, tmdbId, imdbId, type, season, episode, keyType, id, embedUrl, referer),
-            )
-            if (result.isNotEmpty()) { Reporting.okServer(spec, start, resolver.stageLabel, result.size); return result }
-            Reporting.failServer(spec, resolver.missMessage, isCleanMiss = resolver.missIsClean)
-            return emptyList()
-        }
+    ): List<RawStream> = ResolveSupport.resolveOne(spec, tmdbId, imdbId, type, season, episode, keyType)
 
 
 
-
-
-        return DefaultResolver.resolveDefaultFallback(spec, embedUrl, referer, start)
-    }
-
-
-
-
-    /** Kept for IndStreamPlugin; delegates to the MovieBox resolver's token store. */
-    suspend fun prewarmMovieBoxToken(): String? = MovieBoxResolver.fetchMovieBoxBearer(forceRefresh = false)
 
     internal suspend fun probeServer(spec: ServerSpec): Boolean {
         // A provider is considered up when at least one of the sample titles

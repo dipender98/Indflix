@@ -6,7 +6,6 @@ import com.indstream.RawStream
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.ServerSpec
-import com.indstream.StreamEngine
 import com.indstream.kit.GatewayKit
 import com.indstream.kit.catching
 import com.indstream.kit.fetchText
@@ -16,6 +15,7 @@ import com.indstream.kit.okHeaders
 import com.indstream.resolvers.GdMirrorResolver
 import com.indstream.resolvers.ProviderResolver
 import com.indstream.resolvers.ResolveContext
+import com.indstream.resolvers.ResolveSupport
 import com.indstream.resolvers.VidBoltResolver
 import com.indstream.resolvers.VidriftResolver
 import com.lagradost.cloudstream3.app
@@ -122,7 +122,7 @@ object MultiMoviesResolver : ProviderResolver {
                         )
                         runCatching {
                             withTimeoutOrNull(15_000L) {
-                                StreamEngine.resolveOne(embedSpec, 0, null, type, season, episode, ServerIdType.TMDB)
+                                ResolveSupport.resolveOne(embedSpec, 0, null, type, season, episode, ServerIdType.TMDB)
                             }.orEmpty()
                         }.getOrDefault(emptyList())
                     }
