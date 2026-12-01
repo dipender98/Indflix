@@ -775,112 +775,6 @@ internal object GatewayKit {
     }
 
 
-    internal suspend fun resolveBollyflix(
-        spec: ServerSpec,
-        tmdbId: Int,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream> {
-        val (title, year) = titleYear(tmdbId, type)
-        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
-        val candidates = (listOfNotNull(Domains.base("bollyflix")) +
-            listOf("https://new1.bollyflix.tours", "https://bollyflix.deal")).distinct()
-        var base = ""
-        var hits = emptyList<Pair<String, String>>()
-        for (candidate in candidates) {
-            val html = withTimeoutOrNull(12_000L) {
-                catching {
-                    app.get(
-                        "$candidate/search/${enc(title)}/page/1/",
-                        timeout = 12,
-                        headers = okHeaders(candidate),
-                    ).text
-                }.getOrNull()
-            }
-            if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
-            val found = (titleHits(html, candidate) + posterHits(html, candidate))
-                .distinctBy { it.first }
-            if (found.isNotEmpty()) { base = candidate; hits = found; break }
-            if (base.isBlank()) base = candidate
-        }
-        if (base.isBlank() || hits.isEmpty()) throw CleanMissException("no search hits")
-        val seasonPosts = if (type != "movie" && season > 0) {
-            hits.filter { seasonPackMatches(it.second, season) }
-                .sortedBy { TitleMatch.titleDistance(title, it.second) }
-                .map { it.first }
-        } else emptyList()
-        val posts = (seasonPosts + rankedPosts(hits, title, year)).distinct().take(6)
-        if (posts.isEmpty()) throw CleanMissException("no title match")
-        val result = firstSuccessParallel(posts, limit = posts.size.coerceAtMost(4)) { postUrl ->
-            bollyflixTryPost(spec, postUrl, type, season, episode)
-        }
-        return result.orEmpty().distinctBy { it.url }
-    }
-
-    internal suspend fun bollyflixTryPost(
-        spec: ServerSpec,
-        postUrl: String,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream>? {
-        val post = fetchText(postUrl, postUrl) ?: return null
-        if (htmlLooksLikeChallenge(post)) return null
-        val links = (headingAnchorHits(post, postUrl, BOLLY_GATEWAY_RE) + fileHostLinks(post, postUrl))
-            .distinctBy { it.first }
-        val selected = episodeOrSeason(links, { "${it.second} ${it.first}" }, type, season, episode).take(8)
-        val out = mutableListOf<RawStream>()
-        for ((href, label) in selected) {
-            var pending = listOf(href to label)
-            val expanded = LinkedHashMap<String, String>()
-            repeat(3) {
-                val next = mutableListOf<Pair<String, String>>()
-                for ((url, tag) in pending) {
-                    if (DIRECT_FILE_HOST_RE.containsMatchIn(url)) {
-                        expanded.putIfAbsent(url, tag)
-                        continue
-                    }
-                    if (!BOLLY_GATEWAY_RE.containsMatchIn(url)) continue
-                    val page = fetchText(url, postUrl, timeoutSec = 10) ?: continue
-                    for ((found, foundTag) in harvestBollyLinks(page, url)) {
-                        if (DIRECT_FILE_HOST_RE.containsMatchIn(found)) expanded.putIfAbsent(found, tag.ifBlank { foundTag })
-                        else if (BOLLY_GATEWAY_RE.containsMatchIn(found)) next += found to tag
-                    }
-                }
-                pending = next.distinctBy { it.first }
-                if (pending.isEmpty()) return@repeat
-            }
-            if (expanded.isEmpty()) continue
-            val language = LinkNaming.languageLabel(label).ifBlank { releaseLanguageOf(label) }
-            val size = normalizeSizeToken(label)
-            out += hostStreams(spec, expanded.map { it.key to it.value }, label, postUrl, language, size)
-                .filter { it.qualityHint <= 0 || it.qualityHint >= 720 }
-            if (out.size >= MAX_FILE_LINKS) break
-        }
-        return out.takeIf { it.isNotEmpty() }?.distinctBy { it.url }
-    }
-
-    internal fun harvestBollyLinks(html: String, base: String): List<Pair<String, String>> {
-        val text = html.replace("&amp;", "&")
-        val doc = Jsoup.parse(text, base)
-        val out = LinkedHashMap<String, String>()
-        doc.select("a[href]").forEach { a ->
-            val href = a.attr("abs:href").trim().replace("&amp;", "&")
-            if (!href.startsWith("http")) return@forEach
-            if (!DIRECT_FILE_HOST_RE.containsMatchIn(href) && !BOLLY_GATEWAY_RE.containsMatchIn(href)) return@forEach
-            out.putIfAbsent(href, a.text().trim())
-        }
-        Regex("""https?://[^\s"'<>\\]+""").findAll(text).forEach { m ->
-            val href = m.value.trimEnd('"', '\'', ',', ';').replace("&amp;", "&")
-            if (!href.startsWith("http")) return@forEach
-            if (!DIRECT_FILE_HOST_RE.containsMatchIn(href) && !BOLLY_GATEWAY_RE.containsMatchIn(href)) return@forEach
-            out.putIfAbsent(href, "")
-        }
-        return out.map { it.key to it.value }
-    }
-
-
     internal suspend fun resolveMultimovies(
         spec: ServerSpec,
         tmdbId: Int,
@@ -1623,8 +1517,6 @@ internal object GatewayKit {
         Regex("""(?i)(hubcloud|hubdrive|gdflix|gdshine|hubcdn|pixeldrain|fastdlserver|linksmod|busycdn|instadl|drivebot|workers\.dev/0:|\.mkv|\.mp4|\.m3u8)""")
     internal val DIRECT_FILE_HOST_RE =
         Regex("""(?i)(busycdn\.instadl|instadl\.|drivebot\.sbs|\.(?:mkv|mp4|m3u8)(?:[?#]|$))""")
-    internal val BOLLY_GATEWAY_RE =
-        Regex("""(?i)(fastdlserver|linksmod|gdflix|hubcloud|hubdrive|gdshine|pixeldrain)""")
     internal val MULTIMOVIES_EMBED_RE =
         Regex("""(?i)(vidrift|vidbolt|vidout|modiplay|iqsmartgames|2embed|vidsrc|streamtape|filemoon|mixdrop|upcloud|streamwish|dood|moviesnexus)""")
     internal val QUALITY_TEXT_RE = Regex("""(?i)\b(2160p|1440p|1080p|720p|480p|4k)\b""")

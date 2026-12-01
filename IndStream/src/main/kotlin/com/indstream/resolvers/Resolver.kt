@@ -3,6 +3,7 @@ package com.indstream.resolvers
 import com.indstream.RawStream
 import com.indstream.ServerIdType
 import com.indstream.ServerSpec
+import com.indstream.resolvers.gateway.BollyflixResolver
 import com.indstream.resolvers.gateway.HindMoviezResolver
 import com.indstream.resolvers.gateway.MoviesDriveResolver
 import com.indstream.resolvers.gateway.SevenMoviesResolver

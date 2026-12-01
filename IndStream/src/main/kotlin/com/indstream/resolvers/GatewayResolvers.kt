@@ -43,16 +43,6 @@ object Movies4uResolver : ProviderResolver {
         GatewayKit.resolveMovies4u(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
-object BollyflixResolver : ProviderResolver {
-    override val id = "bollyflix"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "file index"
-    override val missMessage = "no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        GatewayKit.resolveBollyflix(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
-}
-
 object MultiMoviesResolver : ProviderResolver {
     override val id = "multimovies"
     override val needsEpisodeGuard = false
