@@ -46,14 +46,9 @@ object StreamEngine {
 
     private val WHITESPACE = Regex("""\s+""")
     private val ORIGIN = Regex("""^https?://[^/]+""")
-    private val FILE_NAME_HEIGHT = Regex("""\[(\d{3,4})p\]""", RegexOption.IGNORE_CASE)
     private val HEIGHT_HINT = Regex("""(\d{3,4})[pP]""")
     private val HEIGHT_NUM = Regex("""(\d{3,4})""")
-    private val HINDI_WORD = Regex("""\bHINDI\b""")
-    private val TAMIL_WORD = Regex("""\bTAMIL\b""")
-    private val TELUGU_WORD = Regex("""\bTELUGU\b""")
     private val MULTI_WORD = Regex("""\b(MULTI|DUAL|DUBBED)\b""")
-    private val ENGLISH_WORD = Regex("""\b(ENGLISH|ENG)\b""")
     private val FOUR_K_WORD = Regex("""\b4K\b""")
     private val HUB_OTHER_LANG =
         Regex("""english|dual|multi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|japanese|korean|chinese""")

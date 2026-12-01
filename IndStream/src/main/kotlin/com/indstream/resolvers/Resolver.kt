@@ -22,8 +22,7 @@ data class ResolveContext(
 )
 
 /**
- * A provider resolver. The dispatch contract mirrors the historical if-chain in
- * StreamEngine.resolveOne: an empty result becomes an okServer/failServer pair with
+ * A provider resolver. An empty result becomes an okServer/failServer pair with
  * [stageLabel]/[missMessage]/[missIsClean]; [needsEpisodeGuard] handles the tv-without-
  * season/episode skip; throwing [com.indstream.CleanMissException] propagates as a soft miss.
  */
