@@ -17,7 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jsoup.Jsoup
 
-object LinkIndexResolver : ProviderResolver {
+object HindMoviezResolver : ProviderResolver {
     override val id = "hindmoviez"
     override val needsEpisodeGuard = false
     override val missIsClean = true

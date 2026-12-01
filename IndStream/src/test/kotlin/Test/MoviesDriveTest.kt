@@ -1,6 +1,7 @@
 package Test
 
 import com.indstream.kit.GatewayKit
+import com.indstream.resolvers.gateway.MoviesDriveResolver
 
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
@@ -76,9 +77,9 @@ class MoviesDriveTest {
 
     @Test
     fun fileMatches_realNames() {
-        assertTrue(GatewayKit.fileNameMatches("Jawan", "2023", "Jawan.2023.1080p.Hindi.mkv"))
-        assertTrue(GatewayKit.fileNameMatches("Dune Part Two", "2024", "Dune.Part.Two.2024.1080p.mkv"))
-        assertFalse(GatewayKit.fileNameMatches("Jawan", "2023", "Kuriyan.Jawan.Bapu.2025.720p.mkv"))
+        assertTrue(MoviesDriveResolver.fileNameMatches("Jawan", "2023", "Jawan.2023.1080p.Hindi.mkv"))
+        assertTrue(MoviesDriveResolver.fileNameMatches("Dune Part Two", "2024", "Dune.Part.Two.2024.1080p.mkv"))
+        assertFalse(MoviesDriveResolver.fileNameMatches("Jawan", "2023", "Kuriyan.Jawan.Bapu.2025.720p.mkv"))
     }
 
     @Test
@@ -130,8 +131,8 @@ class MoviesDriveTest {
     fun qualityText_and_fileNameMatches() {
         assertEquals("720p", GatewayKit.qualityText("720p 10Bit HEVC [1GB]"))
         assertEquals("4K", GatewayKit.qualityText("4K [2160p SDR]"))
-        assertTrue(GatewayKit.fileNameMatches("Jawan", "2023", "Jawan.Extended.Cut.2023.720p.mkv"))
-        assertTrue(!GatewayKit.fileNameMatches("Jawan", "2023", "Kuriyan.Jawan.Bapu.2025.720p.mkv"))
-        assertTrue(GatewayKit.fileNameMatches("Dune Part Two", "2024", "Dune.Part.Two.2024.1080p.mkv"))
+        assertTrue(MoviesDriveResolver.fileNameMatches("Jawan", "2023", "Jawan.Extended.Cut.2023.720p.mkv"))
+        assertTrue(!MoviesDriveResolver.fileNameMatches("Jawan", "2023", "Kuriyan.Jawan.Bapu.2025.720p.mkv"))
+        assertTrue(MoviesDriveResolver.fileNameMatches("Dune Part Two", "2024", "Dune.Part.Two.2024.1080p.mkv"))
     }
 }

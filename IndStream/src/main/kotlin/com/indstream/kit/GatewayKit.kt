@@ -239,14 +239,6 @@ internal object GatewayKit {
         return if (value.equals("4k", true)) "4K" else value.lowercase()
     }
 
-    internal fun fileNameMatches(title: String, year: String?, file: String): Boolean {
-        val normalized = TitleMatch.normalizeTitle(file)
-        val tokens = TitleMatch.normalizeTitle(title).split(" ").filter { it.length > 2 }
-        if (tokens.isEmpty() || !tokens.all { normalized.contains(it) }) return false
-        val expected = year?.toIntOrNull() ?: return true
-        val actual = TitleMatch.parseYear(file) ?: return true
-        return TitleMatch.yearMatches(expected, actual, tolerance = 1)
-    }
 
     /**
      * Movies must land on the right year. TV posts are labelled with the air year of the
@@ -1063,85 +1055,6 @@ internal object GatewayKit {
         throw CleanMissException("no file links")
     }
 
-    internal suspend fun resolveRecoverFiles(
-        spec: ServerSpec,
-        tmdbId: Int,
-        type: String,
-        season: Int,
-        episode: Int,
-    ): List<RawStream> {
-        val (title, year) = titleYear(tmdbId, type)
-        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-        val base = Domains.base("moviesdrive") ?: "https://new2.moviesdrive.cyou"
-        val search = fetchText("$base/search/${enc(title)}/", base)
-            ?: throw CleanMissException("no search answer")
-        val posts = rankedHits(posterHits(search, base), title, year)
-        if (posts.isEmpty()) throw CleanMissException("no match")
-        val episodeTag = if (type == "tv" && season > 0 && episode > 0) {
-            "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
-        } else {
-            ""
-        }
-        val out = mutableListOf<RawStream>()
-        val archiveRe = Regex("""mdrive\.lol/archive""", RegexOption.IGNORE_CASE)
-        for (postUrl in posts) {
-            val post = fetchText(postUrl, base) ?: continue
-            val links = episodeOrSeason(
-                headingAnchorHits(post, postUrl, Regex("""mdrive\.lol/archive|search-recover""", RegexOption.IGNORE_CASE)),
-                { "${it.second} ${it.first}" }, type, season, episode,
-            ).take(6)
-            val language = releaseLanguageOf(post)
-            for ((href, label) in links) {
-                if (archiveRe.containsMatchIn(href)) {
-                    val archive = fetchText(href, postUrl) ?: continue
-                    val hosts = fileHostLinks(archive, href)
-                    out += hostStreams(spec, hosts, label, href, language, normalizeSizeToken(label))
-                    if (out.isNotEmpty()) return out.distinctBy { it.url }
-                    continue
-                }
-                val token = Regex("""from_ac=([^&]+)""").find(href)?.groupValues?.get(1) ?: continue
-                val apiBase = ORIGIN.find(href)?.value
-                    ?: Domains.base("hubcloud") ?: "https://hubcloud.ist"
-                val quality = qualityText(label)
-                val queries = listOf(
-                    listOfNotNull(title, year, episodeTag, quality).joinToString(" ").trim(),
-                    listOfNotNull(title, year, episodeTag).joinToString(" ").trim(),
-                    listOfNotNull(title, year, quality).joinToString(" ").trim(),
-                    listOfNotNull(title, year).joinToString(" ").trim(),
-                    title,
-                ).filter { it.isNotBlank() }.distinct()
-                for (query in queries) {
-                    val api = "$apiBase/drive/search-recover.php?api=search&q=${enc(query)}&page=1&from_ac=${enc(token)}"
-                    val json = fetchText(api, base, headers = mapOf("Accept" to "application/json")) ?: continue
-                    val arr = catching { org.json.JSONObject(json).optJSONArray("hits") }.getOrNull() ?: continue
-                    var added = 0
-                    for (i in 0 until arr.length()) {
-                        val hit = arr.optJSONObject(i) ?: continue
-                        val file = hit.optString("file_name")
-                        if (!fileNameMatches(title, year, file)) continue
-                        val fileQuality = qualityText(file)
-                        if (quality.isNotBlank() && fileQuality.isNotBlank() &&
-                            releaseHeightOf(quality) > 0 && releaseHeightOf(fileQuality) != releaseHeightOf(quality)
-                        ) continue
-                        val url = hit.optString("url")
-                        if (!url.startsWith("http")) continue
-                        val hosts = hubDriveFiles(url, postUrl).map { (u, q, fileLang) ->
-                            u to listOf(q, fileLang).filter { it.isNotBlank() }.joinToString(" ")
-                        }
-                        out += hostStreams(
-                            spec, hosts, label.ifBlank { file }, postUrl,
-                            releaseLanguageOf(file).ifBlank { language }, normalizeSizeToken(label),
-                        )
-                        added++
-                        if (added >= 2) break
-                    }
-                    if (out.isNotEmpty()) break
-                }
-                if (out.isNotEmpty()) return out.distinctBy { it.url }
-            }
-        }
-        throw CleanMissException("no file links")
-    }
 
     internal data class FileGroup(val heading: String, val links: List<String>)
 

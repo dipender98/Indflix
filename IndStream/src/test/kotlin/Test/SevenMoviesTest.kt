@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.resolvers.gateway.ApiDownloadsResolver
+import com.indstream.resolvers.gateway.SevenMoviesResolver
 
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
@@ -31,12 +31,12 @@ class SevenMoviesTest {
             {"file":"Film.2024.2160p.HEVC.Hindi.mkv","quality":"2160p","size":"10 GB","languages":["Hindi","English"],"token":"a"},
             {"file":"Film.2024.480p.mkv","quality":"480p","size":"1 GB","languages":["Hindi"],"token":"b"}
         ]}"""
-        val rows = ApiDownloadsResolver.apiDownloadRows(json)
+        val rows = SevenMoviesResolver.apiDownloadRows(json)
         assertEquals(1, rows.size)
         assertEquals(2160, rows[0].height)
         assertEquals("10 GB", rows[0].size)
         assertEquals("Hindi, English", rows[0].languages)
-        assertTrue(ApiDownloadsResolver.apiDownloadRows("""{"rows":[]}""").isEmpty())
-        assertTrue(ApiDownloadsResolver.apiDownloadRows("not json").isEmpty())
+        assertTrue(SevenMoviesResolver.apiDownloadRows("""{"rows":[]}""").isEmpty())
+        assertTrue(SevenMoviesResolver.apiDownloadRows("not json").isEmpty())
     }
 }

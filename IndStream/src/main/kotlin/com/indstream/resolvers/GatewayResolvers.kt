@@ -33,16 +33,6 @@ object RotatorResolver : ProviderResolver {
         GatewayKit.resolveRotatorFiles(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
-object RecoverResolver : ProviderResolver {
-    override val id = "moviesdrive"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "recover search files"
-    override val missMessage = "recover search returned no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        GatewayKit.resolveRecoverFiles(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
-}
-
 object Movies4uResolver : ProviderResolver {
     override val id = "movies4u"
     override val needsEpisodeGuard = false

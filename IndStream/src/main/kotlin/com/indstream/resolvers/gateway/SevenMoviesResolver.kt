@@ -12,7 +12,7 @@ import com.indstream.resolvers.ProviderResolver
 import com.indstream.resolvers.ResolveContext
 import kotlinx.coroutines.delay
 
-object ApiDownloadsResolver : ProviderResolver {
+object SevenMoviesResolver : ProviderResolver {
     override val id = "7movies"
     override val needsEpisodeGuard = false
     override val missIsClean = true

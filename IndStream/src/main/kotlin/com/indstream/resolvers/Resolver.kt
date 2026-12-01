@@ -3,8 +3,9 @@ package com.indstream.resolvers
 import com.indstream.RawStream
 import com.indstream.ServerIdType
 import com.indstream.ServerSpec
-import com.indstream.resolvers.gateway.ApiDownloadsResolver
-import com.indstream.resolvers.gateway.LinkIndexResolver
+import com.indstream.resolvers.gateway.HindMoviezResolver
+import com.indstream.resolvers.gateway.MoviesDriveResolver
+import com.indstream.resolvers.gateway.SevenMoviesResolver
 
 /**
  * Everything a resolver needs to answer a request.
@@ -57,10 +58,10 @@ object ResolverRegistry {
         register(MovieBoxResolver)
         register(Hub4kResolver)
         register(FslResolver)
-        register(LinkIndexResolver)
+        register(HindMoviezResolver)
         register(RotatorResolver)
-        register(RecoverResolver)
-        register(ApiDownloadsResolver)
+        register(MoviesDriveResolver)
+        register(SevenMoviesResolver)
         register(Movies4uResolver)
         register(BollyflixResolver)
         register(MultiMoviesResolver)
