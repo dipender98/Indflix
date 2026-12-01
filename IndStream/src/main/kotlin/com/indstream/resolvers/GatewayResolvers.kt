@@ -1,7 +1,17 @@
 package com.indstream.resolvers
 
+import com.indstream.GatewayKit
 import com.indstream.RawStream
-import com.indstream.StreamEngine
+
+object Hub4kResolver : ProviderResolver {
+    override val id = "4khdhub"
+    override val needsEpisodeGuard = false
+    override val missIsClean = true
+    override val stageLabel = "hub file links"
+    override val missMessage = "hub returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
+        GatewayKit.resolveHub4k(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+}
 
 object FslResolver : ProviderResolver {
     override val id = "fsl"
@@ -10,7 +20,7 @@ object FslResolver : ProviderResolver {
     override val stageLabel = "fast file links"
     override val missMessage = "fast file family returned no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        StreamEngine.resolveFsl(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+        GatewayKit.resolveFsl(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
 object LinkIndexResolver : ProviderResolver {
@@ -20,7 +30,7 @@ object LinkIndexResolver : ProviderResolver {
     override val stageLabel = "link index files"
     override val missMessage = "link index returned no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        StreamEngine.resolveLinkIndex(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+        GatewayKit.resolveLinkIndex(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
 object RotatorResolver : ProviderResolver {
@@ -30,7 +40,7 @@ object RotatorResolver : ProviderResolver {
     override val stageLabel = "rotator archive files"
     override val missMessage = "rotator archive returned no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        StreamEngine.resolveRotatorFiles(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+        GatewayKit.resolveRotatorFiles(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
 object RecoverResolver : ProviderResolver {
@@ -40,7 +50,7 @@ object RecoverResolver : ProviderResolver {
     override val stageLabel = "recover search files"
     override val missMessage = "recover search returned no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        StreamEngine.resolveRecoverFiles(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+        GatewayKit.resolveRecoverFiles(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
 object ApiDownloadsResolver : ProviderResolver {
@@ -50,7 +60,7 @@ object ApiDownloadsResolver : ProviderResolver {
     override val stageLabel = "api downloads"
     override val missMessage = "api downloads returned no files (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        StreamEngine.resolveApiDownloads(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+        GatewayKit.resolveApiDownloads(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
 object Movies4uResolver : ProviderResolver {
@@ -60,7 +70,7 @@ object Movies4uResolver : ProviderResolver {
     override val stageLabel = "movies4u lookup files"
     override val missMessage = "movies4u returned no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        StreamEngine.resolveMovies4u(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+        GatewayKit.resolveMovies4u(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
 object BollyflixResolver : ProviderResolver {
@@ -70,7 +80,7 @@ object BollyflixResolver : ProviderResolver {
     override val stageLabel = "file index"
     override val missMessage = "no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        StreamEngine.resolveBollyflix(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+        GatewayKit.resolveBollyflix(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
 object MultiMoviesResolver : ProviderResolver {
@@ -80,5 +90,5 @@ object MultiMoviesResolver : ProviderResolver {
     override val stageLabel = "embed index"
     override val missMessage = "no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        StreamEngine.resolveMultimovies(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+        GatewayKit.resolveMultimovies(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }

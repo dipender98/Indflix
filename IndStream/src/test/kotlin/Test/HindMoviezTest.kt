@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.GatewayKit
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.ServerSpeed
@@ -47,7 +49,7 @@ class HindMoviezTest {
     fun search_titleHits_onIndexPage() {
         val html = "<h2 class=\"entry-title\"><a href=\"/jawan-2023/\">Jawan 2023</a></h2>" +
             "<a href=\"/2026/07/31/film/\"><p>Film (2026)</p></a>"
-        val hits = StreamEngine.titleHits(html, "https://hindmovie.one")
+        val hits = GatewayKit.titleHits(html, "https://hindmovie.one")
         assertEquals(2, hits.size)
         assertTrue(hits.any { it.first == "https://hindmovie.one/jawan-2023/" })
         assertTrue(hits.any { it.second == "Film (2026)" })
@@ -59,7 +61,7 @@ class HindMoviezTest {
             "<p><a href=\"https://links.joshapp.blog/abc123\">Download Links</a></p>" +
             "<h5>Film (2023) 4K [8GB]</h5>" +
             "<p><a href=\"https://mvlink.blog/xyz789\">Download Links</a></p>"
-        val hits = StreamEngine.headingAnchorHits(
+        val hits = GatewayKit.headingAnchorHits(
             html,
             "https://hindmovie.one",
             Regex("links\\.joshapp\\.blog|mvlink\\.blog", RegexOption.IGNORE_CASE),
@@ -75,7 +77,7 @@ class HindMoviezTest {
     fun linkIndexAnchors_onlyIndexHosts() {
         val html = "<h5>Film (2023) 1080p Hindi</h5>" +
             "<p><a href=\"https://other.example/dl\">Download Links</a></p>"
-        val hits = StreamEngine.headingAnchorHits(
+        val hits = GatewayKit.headingAnchorHits(
             html,
             "https://hindmovie.one",
             Regex("links\\.joshapp\\.blog|mvlink\\.blog", RegexOption.IGNORE_CASE),
@@ -85,8 +87,8 @@ class HindMoviezTest {
 
     @Test
     fun headingLanguageAndSize_extracted() {
-        assertEquals("Hindi", StreamEngine.releaseLanguageOf("Jawan 2023 Hindi WEB-DL"))
-        assertEquals("1.4GB", StreamEngine.normalizeSizeToken("Show S01E02 (2024) 1080p Hindi [1.4GB]"))
-        assertEquals(1080, StreamEngine.releaseHeightOf("Show S01E02 (2024) 1080p Hindi [1.4GB]"))
+        assertEquals("Hindi", GatewayKit.releaseLanguageOf("Jawan 2023 Hindi WEB-DL"))
+        assertEquals("1.4GB", GatewayKit.normalizeSizeToken("Show S01E02 (2024) 1080p Hindi [1.4GB]"))
+        assertEquals(1080, GatewayKit.releaseHeightOf("Show S01E02 (2024) 1080p Hindi [1.4GB]"))
     }
 }

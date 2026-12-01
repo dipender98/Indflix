@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.GatewayKit
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.ServerSpeed
@@ -49,7 +51,7 @@ class HDHub4uTest {
         val html = "<a href=\"/jawan-2023-hindi-webrip-full-movie/\" " +
             "aria-label=\"Jawan (2023) WEB-DL Hindi | Full Movie\">x</a>" +
             "<a href=\"/category/action/\" aria-label=\"Action\">x</a>"
-        val hits = StreamEngine.ariaHits(html, "https://new8.hdhub4u.cl")
+        val hits = GatewayKit.ariaHits(html, "https://new8.hdhub4u.cl")
         assertEquals(1, hits.size)
         assertEquals("https://new8.hdhub4u.cl/jawan-2023-hindi-webrip-full-movie/", hits[0].first)
     }
@@ -57,21 +59,21 @@ class HDHub4uTest {
     @Test
     fun postYearGate_rejectsWrongYear() {
         val html = "<html><head><meta property=\"og:title\" content=\"Jawan 2023 Hindi\" /></head></html>"
-        assertTrue(StreamEngine.hubPostYearOk(html, "2023"))
-        assertFalse(StreamEngine.hubPostYearOk(html, "2024"))
-        assertTrue(StreamEngine.hubPostYearOk(html, null))
+        assertTrue(GatewayKit.hubPostYearOk(html, "2023"))
+        assertFalse(GatewayKit.hubPostYearOk(html, "2024"))
+        assertTrue(GatewayKit.hubPostYearOk(html, null))
     }
 
     @Test
     fun jsRedirectTarget_locationHref() {
         val html = "<script>window.location.href = 'https://hubcloud.ist/drive/abc123';</script>"
-        assertEquals("https://hubcloud.ist/drive/abc123", StreamEngine.jsRedirectTarget(html))
+        assertEquals("https://hubcloud.ist/drive/abc123", GatewayKit.jsRedirectTarget(html))
     }
 
     @Test
     fun jsRedirectTarget_metaRefresh() {
         val html = "<meta http-equiv=\"refresh\" content=\"0; url=https://hubcloud.ist/drive/def456\">"
-        assertEquals("https://hubcloud.ist/drive/def456", StreamEngine.jsRedirectTarget(html))
+        assertEquals("https://hubcloud.ist/drive/def456", GatewayKit.jsRedirectTarget(html))
     }
 
     @Test
@@ -80,12 +82,12 @@ class HDHub4uTest {
             "https://hubcloud.ist/drive/ghi789".toByteArray(),
         )
         val html = "<script>s('o','$blob',180*1000)</script>"
-        assertEquals("https://hubcloud.ist/drive/ghi789", StreamEngine.jsRedirectTarget(html))
+        assertEquals("https://hubcloud.ist/drive/ghi789", GatewayKit.jsRedirectTarget(html))
     }
 
     @Test
     fun jsRedirectTarget_garbage() {
-        assertNull(StreamEngine.jsRedirectTarget("<html>no redirect</html>"))
-        assertNull(StreamEngine.jsRedirectTarget(""))
+        assertNull(GatewayKit.jsRedirectTarget("<html>no redirect</html>"))
+        assertNull(GatewayKit.jsRedirectTarget(""))
     }
 }

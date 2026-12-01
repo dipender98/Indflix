@@ -1,5 +1,7 @@
 package Test
 
+import com.indstream.GatewayKit
+
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.ServerSpeed
@@ -29,12 +31,12 @@ class SevenMoviesTest {
             {"file":"Film.2024.2160p.HEVC.Hindi.mkv","quality":"2160p","size":"10 GB","languages":["Hindi","English"],"token":"a"},
             {"file":"Film.2024.480p.mkv","quality":"480p","size":"1 GB","languages":["Hindi"],"token":"b"}
         ]}"""
-        val rows = StreamEngine.apiDownloadRows(json)
+        val rows = GatewayKit.apiDownloadRows(json)
         assertEquals(1, rows.size)
         assertEquals(2160, rows[0].height)
         assertEquals("10 GB", rows[0].size)
         assertEquals("Hindi, English", rows[0].languages)
-        assertTrue(StreamEngine.apiDownloadRows("""{"rows":[]}""").isEmpty())
-        assertTrue(StreamEngine.apiDownloadRows("not json").isEmpty())
+        assertTrue(GatewayKit.apiDownloadRows("""{"rows":[]}""").isEmpty())
+        assertTrue(GatewayKit.apiDownloadRows("not json").isEmpty())
     }
 }
