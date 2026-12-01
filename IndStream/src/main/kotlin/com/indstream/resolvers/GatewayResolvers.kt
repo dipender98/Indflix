@@ -23,16 +23,6 @@ object FslResolver : ProviderResolver {
         GatewayKit.resolveFsl(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }
 
-object LinkIndexResolver : ProviderResolver {
-    override val id = "hindmoviez"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "link index files"
-    override val missMessage = "link index returned no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        GatewayKit.resolveLinkIndex(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
-}
-
 object RotatorResolver : ProviderResolver {
     override val id = "hdhub4u"
     override val needsEpisodeGuard = false

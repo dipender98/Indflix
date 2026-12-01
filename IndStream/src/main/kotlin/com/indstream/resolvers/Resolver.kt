@@ -4,6 +4,7 @@ import com.indstream.RawStream
 import com.indstream.ServerIdType
 import com.indstream.ServerSpec
 import com.indstream.resolvers.gateway.ApiDownloadsResolver
+import com.indstream.resolvers.gateway.LinkIndexResolver
 
 /**
  * Everything a resolver needs to answer a request.
