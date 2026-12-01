@@ -6,7 +6,6 @@ import com.indstream.HttpKit
 import com.indstream.LinkNaming
 import com.indstream.RawStream
 import com.indstream.ServerSpec
-import com.indstream.StreamEngine.SubjectRef
 import com.indstream.TmdbService
 import com.indstream.kit.catching
 import com.indstream.kit.withJsonSubtitles
@@ -675,3 +674,10 @@ internal suspend fun fetchMovieBoxBearer(forceRefresh: Boolean): String? {
         return out
     }
 }
+
+data class SubjectRef(
+    val id: String,
+    val seasonEnd: Int,
+    val language: String?,
+    val detailPath: String,
+)

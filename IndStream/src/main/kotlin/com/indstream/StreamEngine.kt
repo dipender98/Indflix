@@ -46,13 +46,6 @@ object StreamEngine {
 
 
 
-    data class SubjectRef(
-        val id: String,
-        val seasonEnd: Int,
-        val language: String?,
-        val detailPath: String,
-    )
-
     private data class ResolveAttempt(
         val streams: List<RawStream>,
         val crash: Throwable? = null,

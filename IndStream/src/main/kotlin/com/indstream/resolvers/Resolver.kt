@@ -5,8 +5,7 @@ import com.indstream.ServerIdType
 import com.indstream.ServerSpec
 
 /**
- * Everything a resolver needs to answer a request. `id`, `embedUrl` and `referer`
- * are derived exactly as StreamEngine.resolveOne derives them today.
+ * Everything a resolver needs to answer a request.
  */
 data class ResolveContext(
     val spec: ServerSpec,
@@ -22,9 +21,9 @@ data class ResolveContext(
 )
 
 /**
- * A provider resolver. An empty result becomes an okServer/failServer pair with
- * [stageLabel]/[missMessage]/[missIsClean]; [needsEpisodeGuard] handles the tv-without-
- * season/episode skip; throwing [com.indstream.CleanMissException] propagates as a soft miss.
+ * A provider resolver. An empty result is reported as a miss using
+ * [stageLabel]/[missMessage]/[missIsClean]; [needsEpisodeGuard] skips tv requests
+ * without season/episode; throwing [com.indstream.CleanMissException] is a soft miss.
  */
 interface ProviderResolver {
     val id: String
