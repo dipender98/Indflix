@@ -1,4 +1,4 @@
-package com.indstream
+package com.indstream.kit
 
 import android.util.Log
 import com.indstream.resolvers.GdMirrorResolver
@@ -16,6 +16,18 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
 
+import com.indstream.Base64Kit
+import com.indstream.CleanMissException
+import com.indstream.Domains
+import com.indstream.HttpKit
+import com.indstream.LinkNaming
+import com.indstream.RawStream
+import com.indstream.ServerFarm
+import com.indstream.ServerIdType
+import com.indstream.ServerSpec
+import com.indstream.StreamEngine
+import com.indstream.TitleMatch
+import com.indstream.TmdbService
 // Gateway/file-host family shared helpers and provider resolvers.
 
 internal object GatewayKit {

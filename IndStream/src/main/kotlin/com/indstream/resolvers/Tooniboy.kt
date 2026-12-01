@@ -1,7 +1,7 @@
 package com.indstream.resolvers
-import com.indstream.AnimeKit
+import com.indstream.kit.AnimeKit
 import com.indstream.resolvers.GdMirrorResolver
-import com.indstream.manifestAudioLabel
+import com.indstream.kit.manifestAudioLabel
 
 import android.util.Log
 import com.lagradost.cloudstream3.app

@@ -1,6 +1,6 @@
 package com.indstream.resolvers
 
-import com.indstream.GatewayKit
+import com.indstream.kit.GatewayKit
 import com.indstream.RawStream
 
 object Hub4kResolver : ProviderResolver {

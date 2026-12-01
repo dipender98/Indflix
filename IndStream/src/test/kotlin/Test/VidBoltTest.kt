@@ -2,7 +2,7 @@ package Test
 
 import com.indstream.resolvers.VidBoltResolver
 
-import com.indstream.manifestAudioLabel
+import com.indstream.kit.manifestAudioLabel
 
 
 import com.indstream.ServerFarm

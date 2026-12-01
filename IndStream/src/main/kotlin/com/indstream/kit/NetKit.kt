@@ -1,4 +1,4 @@
-package com.indstream
+package com.indstream.kit
 
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.async
@@ -6,6 +6,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
+import com.indstream.HttpKit
+import com.indstream.ManifestKit
+import com.indstream.RawStream
 internal inline fun <T> catching(block: () -> T): Result<T> =
     try {
         Result.success(block())

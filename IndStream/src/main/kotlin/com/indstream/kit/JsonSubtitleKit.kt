@@ -1,8 +1,11 @@
-package com.indstream
+package com.indstream.kit
 
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.withTimeoutOrNull
 
+import com.indstream.ManifestKit
+import com.indstream.RawStream
+import com.indstream.SubtitleKit
 /** Attaches subtitle tracks found anywhere in a provider payload to every stream of that provider. */
 internal fun withJsonSubtitles(
     streams: List<RawStream>,

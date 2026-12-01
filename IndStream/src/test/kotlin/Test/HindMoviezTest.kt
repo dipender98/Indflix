@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.GatewayKit
+import com.indstream.kit.GatewayKit
 
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType

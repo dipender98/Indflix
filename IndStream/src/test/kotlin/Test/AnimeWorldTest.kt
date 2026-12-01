@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.AnimeKit
+import com.indstream.kit.AnimeKit
 
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType

@@ -2,7 +2,7 @@ package Test
 
 import com.indstream.resolvers.AtlanticResolver
 
-import com.indstream.passesQualityFloor
+import com.indstream.kit.passesQualityFloor
 
 
 import com.indstream.ManifestKit

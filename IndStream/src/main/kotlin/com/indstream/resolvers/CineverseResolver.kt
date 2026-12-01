@@ -5,9 +5,9 @@ import com.indstream.ManifestKit
 import com.indstream.PlaybackHeaders
 import com.indstream.RawStream
 import com.indstream.ServerFarm
-import com.indstream.catching
-import com.indstream.htmlLooksLikeChallenge
-import com.indstream.okHeaders
+import com.indstream.kit.catching
+import com.indstream.kit.htmlLooksLikeChallenge
+import com.indstream.kit.okHeaders
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import kotlinx.coroutines.withTimeoutOrNull

@@ -1,6 +1,6 @@
 package com.indstream.resolvers
 
-import com.indstream.AnimeKit
+import com.indstream.kit.AnimeKit
 import com.indstream.RawStream
 
 object HiAnimeResolver : ProviderResolver {

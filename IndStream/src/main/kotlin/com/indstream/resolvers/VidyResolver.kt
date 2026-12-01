@@ -1,8 +1,8 @@
 package com.indstream.resolvers
 
 import com.indstream.RawStream
-import com.indstream.VIDY_LANES
-import com.indstream.resolveWecollegeSources
+import com.indstream.kit.VIDY_LANES
+import com.indstream.kit.resolveWecollegeSources
 
 object VidyResolver : ProviderResolver {
 

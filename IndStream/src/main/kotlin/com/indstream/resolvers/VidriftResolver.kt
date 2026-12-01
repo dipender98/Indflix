@@ -3,8 +3,8 @@ package com.indstream.resolvers
 import android.util.Log
 import com.indstream.LinkNaming
 import com.indstream.RawStream
-import com.indstream.catching
-import com.indstream.extractBalancedJson
+import com.indstream.kit.catching
+import com.indstream.kit.extractBalancedJson
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.withTimeoutOrNull
 

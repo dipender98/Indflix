@@ -2,7 +2,7 @@ package Test
 
 import com.indstream.resolvers.BingrResolver
 
-import com.indstream.withJsonSubtitles
+import com.indstream.kit.withJsonSubtitles
 
 
 import com.indstream.RawStream

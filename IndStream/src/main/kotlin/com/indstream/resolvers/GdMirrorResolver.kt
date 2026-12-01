@@ -2,10 +2,10 @@ package com.indstream.resolvers
 
 import com.indstream.ManifestKit
 import com.indstream.RawStream
-import com.indstream.catching
-import com.indstream.fetchText
-import com.indstream.gdMirrorAdMarker
-import com.indstream.isImageSegment
+import com.indstream.kit.catching
+import com.indstream.kit.fetchText
+import com.indstream.kit.gdMirrorAdMarker
+import com.indstream.kit.isImageSegment
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

@@ -3,6 +3,11 @@ package com.indstream
 
 import android.util.Log
 import com.indstream.kit.Reporting
+import com.indstream.kit.catching
+import com.indstream.kit.manifestAudioLabel
+import com.indstream.kit.fetchText
+import com.indstream.kit.isImageSegment
+import com.indstream.kit.passesQualityFloor
 import com.indstream.resolvers.ResolverRegistry
 import com.indstream.resolvers.ResolveContext
 import com.indstream.resolvers.VidBoltResolver

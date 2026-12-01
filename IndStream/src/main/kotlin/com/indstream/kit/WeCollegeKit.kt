@@ -1,9 +1,15 @@
-package com.indstream
+package com.indstream.kit
 
 import android.util.Log
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.withTimeoutOrNull
 
+import com.indstream.Base64Kit
+import com.indstream.HttpKit
+import com.indstream.LinkNaming
+import com.indstream.RawStream
+import com.indstream.ServerSpec
+import com.indstream.TmdbService
 // Shared wecollege (movy/vidy) crypto and source cascade helpers.
 
     internal val MOVY_GOLDEN = 0x9e3779b9.toInt()

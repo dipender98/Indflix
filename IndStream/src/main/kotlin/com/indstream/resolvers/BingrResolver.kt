@@ -5,9 +5,9 @@ import com.indstream.HttpKit
 import com.indstream.ManifestKit
 import com.indstream.RawStream
 import com.indstream.SubtitleKit
-import com.indstream.catching
-import com.indstream.fetchText
-import com.indstream.okHeaders
+import com.indstream.kit.catching
+import com.indstream.kit.fetchText
+import com.indstream.kit.okHeaders
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.withTimeoutOrNull
 

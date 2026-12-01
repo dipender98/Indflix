@@ -1,4 +1,4 @@
-package com.indstream
+package com.indstream.kit
 
 import android.util.Log
 import com.lagradost.cloudstream3.app
@@ -9,6 +9,15 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
+import com.indstream.AbyssProxy
+import com.indstream.CleanMissException
+import com.indstream.HttpKit
+import com.indstream.LinkNaming
+import com.indstream.RawStream
+import com.indstream.ServerSpec
+import com.indstream.StreamEngine
+import com.indstream.TitleMatch
+import com.indstream.TmdbService
 // Shared anime (animeworld/hianime/tooniboy) parsing and resolution helpers.
 
 internal object AnimeKit {

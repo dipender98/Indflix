@@ -8,8 +8,8 @@ import com.indstream.RawStream
 import com.indstream.ServerSpec
 import com.indstream.StreamEngine.SubjectRef
 import com.indstream.TmdbService
-import com.indstream.catching
-import com.indstream.withJsonSubtitles
+import com.indstream.kit.catching
+import com.indstream.kit.withJsonSubtitles
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

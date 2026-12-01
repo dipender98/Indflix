@@ -1,8 +1,8 @@
 package com.indstream.resolvers
 
 import com.indstream.RawStream
-import com.indstream.MOVY_LANES
-import com.indstream.resolveWecollegeSources
+import com.indstream.kit.MOVY_LANES
+import com.indstream.kit.resolveWecollegeSources
 
 object MovyResolver : ProviderResolver {
 

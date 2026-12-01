@@ -1,5 +1,6 @@
-package com.indstream
+package com.indstream.kit
 
+import com.indstream.ManifestKit
 private fun manifestAudioTag(master: ManifestKit.MasterPlaylist?): String =
     master?.let {
         ManifestKit.audioLanguageLabel(it).orEmpty()

@@ -8,9 +8,9 @@ import com.indstream.RawStream
 import com.indstream.ServerFarm
 import com.indstream.StreamEngine
 import com.indstream.SubtitleKit
-import com.indstream.catching
-import com.indstream.fetchText
-import com.indstream.manifestAudioLabel
+import com.indstream.kit.catching
+import com.indstream.kit.fetchText
+import com.indstream.kit.manifestAudioLabel
 
 object VidBoltResolver : ProviderResolver {
 

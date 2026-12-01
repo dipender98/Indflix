@@ -5,10 +5,10 @@ import com.indstream.CleanMissException
 import com.indstream.LinkNaming
 import com.indstream.ManifestKit
 import com.indstream.RawStream
-import com.indstream.catching
-import com.indstream.namesOf
-import com.indstream.okHeaders
-import com.indstream.withJsonSubtitles
+import com.indstream.kit.catching
+import com.indstream.kit.namesOf
+import com.indstream.kit.okHeaders
+import com.indstream.kit.withJsonSubtitles
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
