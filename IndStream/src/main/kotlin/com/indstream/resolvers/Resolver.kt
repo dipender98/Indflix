@@ -13,9 +13,6 @@ import com.indstream.resolvers.gateway.HindMoviezResolver
 import com.indstream.resolvers.gateway.MoviesDriveResolver
 import com.indstream.resolvers.gateway.SevenMoviesResolver
 
-/**
- * Everything a resolver needs to answer a request.
- */
 data class ResolveContext(
     val spec: ServerSpec,
     val tmdbId: Int,
@@ -29,11 +26,6 @@ data class ResolveContext(
     val referer: String,
 )
 
-/**
- * A provider resolver. An empty result is reported as a miss using
- * [stageLabel]/[missMessage]/[missIsClean]; [needsEpisodeGuard] skips tv requests
- * without season/episode; throwing [com.indstream.CleanMissException] is a soft miss.
- */
 interface ProviderResolver {
     val id: String
     val needsEpisodeGuard: Boolean

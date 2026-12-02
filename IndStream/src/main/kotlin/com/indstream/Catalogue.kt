@@ -205,7 +205,6 @@ object Catalogue {
     fun homeRows(): List<Pair<String, String>> =
         arrange(defaultHomeRows(), Settings.catalogueOrder())
 
-    // Ranked rows come first in the saved sequence; unknown rows keep their default spot after them.
     fun arrange(
         rows: List<Pair<String, String>>,
         order: List<String>,
@@ -220,7 +219,6 @@ object Catalogue {
         return rows.sortedBy { rank[it.first] ?: Int.MAX_VALUE }
     }
 
-    // Rows hidden by the current state (for example sign-in-only rows) keep their previous slots.
     fun mergeOrder(
         visible: List<String>,
         previous: List<String>,

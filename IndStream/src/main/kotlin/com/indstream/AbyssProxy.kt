@@ -20,11 +20,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-/**
- * Decrypts the player payload, then exposes the selected MP4 as a loopback URL.
- * The upstream media is cut into fixed chunks, so the bridge joins them and
- * forwards the byte ranges requested by the player.
- */
 object AbyssProxy {
     private const val HOST = "127.0.0.1"
     private const val CHUNK = 0x200000L

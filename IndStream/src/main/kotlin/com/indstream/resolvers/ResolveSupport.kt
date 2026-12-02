@@ -9,7 +9,6 @@ import com.indstream.ServerSpec
 import com.indstream.TmdbService
 import com.indstream.kit.Reporting
 
-/** Resolver-level execution support shared by the engine facade and provider code. */
 internal object ResolveSupport {
 
     private const val ANIMATION_GENRE_ID = 16
@@ -27,7 +26,6 @@ internal object ResolveSupport {
         val id = if (keyType == ServerIdType.IMDB)
             (imdbId ?: throw CleanMissException("${spec.id}: IMDB id unavailable (TMDB lookup miss) - host stays in farm"))
         else tmdbId.toString()
-
 
         val embedUrl = if (type == "movie") ServerFarm.buildMovieUrl(spec, id)
         else ServerFarm.buildTvUrl(spec, id, season, episode)
@@ -51,10 +49,6 @@ internal object ResolveSupport {
             Reporting.failServer(spec, resolver.missMessage, isCleanMiss = resolver.missIsClean)
             return emptyList()
         }
-
-
-
-
 
         return DefaultResolver.resolveDefaultFallback(spec, embedUrl, referer, start)
     }

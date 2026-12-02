@@ -103,7 +103,6 @@ class IndStreamProvider : MainAPI() {
             return catalogue + playlists
         }
 
-
     override suspend fun search(query: String): List<SearchResponse>? = coroutineScope {
         if (query.isBlank()) return@coroutineScope null
         val playlistHits = async { HttpKit.attempt { M3uPlaylists.search(query) }.orEmpty() }
@@ -192,7 +191,6 @@ class IndStreamProvider : MainAPI() {
         return newCard(name, url, type, year?.toIntOrNull(), poster, rating)
     }
 
-
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
@@ -224,7 +222,6 @@ class IndStreamProvider : MainAPI() {
             if (Settings.shuffleRows()) responses.shuffled() else responses,
         )
     }
-
 
     override suspend fun load(url: String): LoadResponse? {
         M3uPlaylists.decode(url)?.let { return playlistResponse(it) }
@@ -546,7 +543,7 @@ class IndStreamProvider : MainAPI() {
             emitPlaylistLink(entry, callback)
             return true
         }
-        // Live items reach loadLinks as their direct stream url.
+
         val ref = TmdbUrlParser.parseTitleUrl(data)
         if (ref == null) {
             if (isDirectMediaUrl(data)) {
@@ -870,4 +867,3 @@ class IndStreamProvider : MainAPI() {
         }
     }
 }
-

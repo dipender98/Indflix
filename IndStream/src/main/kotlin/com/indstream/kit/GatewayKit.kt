@@ -27,14 +27,12 @@ import com.indstream.ServerIdType
 import com.indstream.ServerSpec
 import com.indstream.TitleMatch
 import com.indstream.TmdbService
-// Gateway/file-host family shared helpers and provider resolvers.
 
 internal object GatewayKit {
 
     internal fun releaseLanguageOf(text: String?): String {
         val raw = text.orEmpty()
-        // Release titles are free-form: treat short ISO codes as noise there, so a title
-        // such as "It 2017" is not reported as Italian.
+
         val names = LinkNaming.languageNames(raw, includeCodes = false).toSet()
         return when {
             "Hindi" in names -> "Hindi"
@@ -143,12 +141,6 @@ internal object GatewayKit {
         return if (value.equals("4k", true)) "4K" else value.lowercase()
     }
 
-
-    /**
-     * Movies must land on the right year. TV posts are labelled with the air year of the
-     * latest season, which can be several years after the show started, so only reject a post
-     * that is older than the show.
-     */
     internal fun rankedHits(
         hits: List<Pair<String, String>>,
         title: String,
@@ -163,7 +155,6 @@ internal object GatewayKit {
             .take(limit)
     }
 
-    /** Download listings pack quality and size into titles, so distance alone misranks them: exact year wins first. */
     internal fun rankedPosts(hits: List<Pair<String, String>>, title: String, year: String?): List<String> {
         val y = year?.toIntOrNull()
         return rankedHits(hits, title, year, limit = 6)
@@ -230,7 +221,6 @@ internal object GatewayKit {
         return url.takeIf { it.startsWith("http") }
     }
 
-    /** Best-effort extraction of a JS/meta redirect target from gateway pages. */
     internal fun jsRedirectTarget(pageHtml: String): String? {
         JS_LOCATION.find(pageHtml)?.groupValues?.get(1)?.let { return it }
         META_REFRESH.find(pageHtml)?.groupValues?.get(1)?.let { return it.trim() }
@@ -358,7 +348,6 @@ internal object GatewayKit {
         }.getOrNull()?.takeIf { it.startsWith("http") }
     }
 
-
     internal fun pixeldrainDirect(url: String): String? {
         val m = PIXELDRAIN_PAGE.find(url) ?: return null
         return "${m.groupValues[1]}/api/file/${m.groupValues[2]}"
@@ -416,38 +405,53 @@ internal object GatewayKit {
         language: String,
         size: String,
     ): List<RawStream> {
+        val perHost = coroutineScope {
+            hosts.map { (host, hostLabel) ->
+                async { resolveHost(spec, host, hostLabel, label, referer, language, size) }
+            }.awaitAll()
+        }
+        return perHost.flatten()
+    }
+
+    private suspend fun resolveHost(
+        spec: ServerSpec,
+        host: String,
+        hostLabel: String,
+        label: String,
+        referer: String,
+        language: String,
+        size: String,
+    ): List<RawStream> {
         val out = mutableListOf<RawStream>()
-        for ((host, hostLabel) in hosts) {
-            val richLangs = (LinkNaming.languageNames(hostLabel) + LinkNaming.languageNames(label))
-                .distinct()
-            val hostLang = if (richLangs.isNotEmpty()) richLangs.joinToString(", ")
-                else releaseLanguageOf(hostLabel).ifBlank { language }
-            val pixeldrain = pixeldrainDirect(host)
-            if (pixeldrain != null) {
-                out += rawFile(spec, label.ifBlank { hostLabel }, pixeldrain, referer, hostLang, size)
-                continue
-            }
-            if (host.contains("gdshine.", ignoreCase = true)) {
-                val stream = gdshineStream(host, referer) ?: continue
+        val richLangs = (LinkNaming.languageNames(hostLabel) + LinkNaming.languageNames(label))
+            .distinct()
+        val hostLang = if (richLangs.isNotEmpty()) richLangs.joinToString(", ")
+            else releaseLanguageOf(hostLabel).ifBlank { language }
+        val pixeldrain = pixeldrainDirect(host)
+        if (pixeldrain != null) {
+            out += rawFile(spec, label.ifBlank { hostLabel }, pixeldrain, referer, hostLang, size)
+            return out
+        }
+        if (host.contains("gdshine.", ignoreCase = true)) {
+            val stream = gdshineStream(host, referer) ?: return out
+            out += rawFile(
+                spec, label.ifBlank { stream.second }, stream.first, referer, hostLang, size,
+            )
+            return out
+        }
+        if (VIDEO_EXT.containsMatchIn(host) || DIRECT_FILE_HOST_RE.containsMatchIn(host)) {
+            out += rawFile(spec, label.ifBlank { hostLabel }, host, referer, hostLang, size)
+            return out
+        }
+        if (host.contains("hubcloud.", ignoreCase = true) ||
+            host.contains("hubdrive.", ignoreCase = true) ||
+            host.contains("hubcdn.", ignoreCase = true)
+        ) {
+            for ((url, quality, fileLang) in hubDriveFiles(host, referer)) {
                 out += rawFile(
-                    spec, label.ifBlank { stream.second }, stream.first, referer, hostLang, size,
+                    spec, label.ifBlank { quality }, url, referer,
+                    fileLang.ifBlank { hostLang }, size,
                 )
-                continue
-            }
-            if (VIDEO_EXT.containsMatchIn(host) || DIRECT_FILE_HOST_RE.containsMatchIn(host)) {
-                out += rawFile(spec, label.ifBlank { hostLabel }, host, referer, hostLang, size)
-                continue
-            }
-            if (host.contains("hubcloud.", ignoreCase = true) ||
-                host.contains("hubdrive.", ignoreCase = true) ||
-                host.contains("hubcdn.", ignoreCase = true)
-            ) {
-                for ((url, quality, fileLang) in hubDriveFiles(host, referer)) {
-                    out += rawFile(
-                        spec, label.ifBlank { quality }, url, referer,
-                        fileLang.ifBlank { hostLang }, size,
-                    )
-                }
             }
         }
         return out
@@ -511,7 +515,6 @@ internal object GatewayKit {
         return pair
     }
 
-
     internal suspend fun pruneDeadStreams(streams: List<RawStream>): List<RawStream> {
         if (streams.size <= 1) return streams
         val gate = Semaphore(4)
@@ -527,7 +530,6 @@ internal object GatewayKit {
             } }.awaitAll().filter { it.second }.map { it.first }
         }
     }
-
 
     internal const val SEARCH_CACHE_TTL_MS = 15 * 60 * 1000L
     internal val searchBaseCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
@@ -546,7 +548,6 @@ internal object GatewayKit {
     internal fun rememberSearchHits(key: String, hits: List<Pair<String, String>>) {
         if (hits.isNotEmpty()) searchHitsCache[key] = hits to System.currentTimeMillis()
     }
-
 
     internal val ORIGIN = Regex("""^https?://[^/]+""")
     internal val MULTI_WORD = Regex("""\b(MULTI|DUAL|DUBBED)\b""")

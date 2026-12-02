@@ -162,7 +162,6 @@ object SettingsUi {
 
     private class RankedRow(val key: String, val title: String)
 
-    // Back is routed here so it works on both legacy key handling and the back dispatcher
     private class SheetDialog(context: Context) :
         Dialog(context, android.R.style.Theme_Material_NoActionBar) {
 
@@ -1116,7 +1115,6 @@ object SettingsUi {
         var dialog: Dialog? = null
         var providerProbeJob: Job? = null
 
-        // state bus: detail toolbars and home tiles both paint from this
         val stateCache = LinkedHashMap<String, Pair<String, Boolean>>()
         val stateListeners = mutableListOf<(String, String, Boolean) -> Unit>()
         val sectionHooks = LinkedHashMap<String, SectionHooks>()
@@ -1318,8 +1316,6 @@ object SettingsUi {
 
         val sections = mutableListOf<SectionSpec>()
         var refreshForYouState: () -> Unit = {}
-
-        // ---------- section pages ----------
 
         val providerBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
             val options = LinkedHashMap<String, Option>()
@@ -1982,7 +1978,6 @@ object SettingsUi {
                 providerTiles.forEach(::paintProvider)
             }
 
-            // Pill holds the action; its sample details live next to it, not inside it
             val testAllPill = chip("Test all servers").apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -3076,8 +3071,6 @@ object SettingsUi {
             "ai", TONE_TERTIARY, aiBody,
         )
 
-        // ---------- pages scaffold ----------
-
         val pages = FrameLayout(context).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3144,7 +3137,7 @@ object SettingsUi {
         val detailPages = LinkedHashMap<String, View>()
         var currentDetail: View? = null
         var currentSectionId: String? = null
-        // opaque shared-axis slide: one hardware layer, no alpha or scale churn
+
         val enterInterpolator = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
         val exitInterpolator = PathInterpolator(0.4f, 0.0f, 1.0f, 1.0f)
 
@@ -3357,7 +3350,7 @@ object SettingsUi {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
-            // full-page window: the content stays clear of the system bars
+
             setOnApplyWindowInsetsListener { view, insets ->
                 @Suppress("DEPRECATION")
                 view.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
@@ -3417,7 +3410,6 @@ object SettingsUi {
         built.window?.navigationBarColor = SURFACE
         built.show()
 
-        // opaque entrance: the page surface is painted first, then content settles in
         pages.alpha = 0f
         pages.translationY = dp(12).toFloat()
         pages.animate().alpha(1f).translationY(0f)

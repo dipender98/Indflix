@@ -11,11 +11,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/**
- * Dedicated coverage for the HindMoviez download-farm provider.
- * The provider search-scrapes a link index and resolves file hosts from
- * link-index posts (joshapp/mvlink anchors).
- */
 class HindMoviezTest {
 
     private val spec get() = ServerFarm.allServers.first { it.id == "hindmoviez" }

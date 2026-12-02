@@ -203,9 +203,6 @@ object LinkNaming {
         RegexOption.IGNORE_CASE,
     )
 
-    /**
-     * A tag names one language; its region/script subtag is not a second language.
-     */
     private fun normalizeBcp47(text: String): String =
         BCP47_TAG.replace(text, "$1")
 
@@ -227,10 +224,6 @@ object LinkNaming {
         )
     }
 
-    /**
-     * Languages in the order they are declared. Free-form labels should pass
-     * [includeCodes] as false: a two-letter word there is usually not a language.
-     */
     fun languageNames(raw: String?, includeCodes: Boolean = true): List<String> {
         val s = raw?.trim().orEmpty()
         if (s.isBlank()) return emptyList()
@@ -238,7 +231,7 @@ object LinkNaming {
         for ((pattern, canonical) in PHRASE_ALIASES) {
             text = pattern.replace(text, " ${canonical.lowercase()} ")
         }
-        // A regional tag names one language; its region subtag is not a second language.
+
         text = normalizeBcp47(text)
         text = WRITTEN_NUMBER_SPLIT.replace(text, " ")
         val out = LinkedHashSet<String>()
@@ -328,7 +321,6 @@ object LinkNaming {
         "multiup", "gofile", "hexload", "uploadflix", "clicknupload", "fichier", "workers",
     )
 
-    /** Short friendly name for the sub-server/file host behind a stream URL. */
     fun hostLabel(url: String?): String {
         val host = HOST_RE.find(url.orEmpty())?.groupValues?.get(1) ?: return ""
         val h = host.removePrefix("www.").lowercase()
@@ -427,7 +419,6 @@ object LinkNaming {
         }
     }
 
-    // Numeric height for the link's quality value; the player renders the quality label itself.
     fun qualityHeight(text: String?, fallback: String? = null): Int {
         val label = qualityFromText(text).ifBlank { qualityFromText(fallback) }
         if (label.isBlank()) return 0
@@ -446,8 +437,7 @@ object LinkNaming {
         val audio = languageNames(audioLabel)
         val media = languageNames(mediaLabel, includeCodes = false)
         return when {
-            // Prefer audio only when it is at least as rich as media; otherwise media may hold
-            // more languages (e.g. addon reports 2 audio langs but 5 in the stream metadata).
+
             audio.size >= 2 && audio.size >= media.size -> audio
             media.size > audio.size -> media
             audio.isNotEmpty() -> audio
@@ -479,7 +469,7 @@ object LinkNaming {
             shown.joinToString(", ") to shown
         }
         else -> {
-            // "Original" resolves via originalLang; a blank label stays Unknown.
+
             val a = if (explicitOriginalMarker(audioLabel)) languageLabel(audioLabel, originalLang)
                 else languageLabel(audioLabel)
             val b = if (explicitOriginalMarker(mediaLabel)) languageLabel(mediaLabel, originalLang)
@@ -583,7 +573,7 @@ object LinkNaming {
         if (found.containsKey("dts-hd")) found.remove("dts")
         if (found.containsKey("hdr10+")) found.remove("hdr10")
         if (found.containsKey("hdr10+") || found.containsKey("hdr10")) found.remove("hdr")
-        // Standalone channel counts, unless an audio profile token already carries them.
+
         for (m in CHANNELS_RE.findAll(s)) {
             val channel = m.groupValues[1]
             if (found.values.none { it.contains(channel) }) found[channel] = channel
@@ -591,10 +581,8 @@ object LinkNaming {
         return found.values.toList()
     }
 
-    /** First bitrate-like value declared in the text, normalized to Mbps (e.g. "6.5Mbps", "0.5Mbps"). */
     fun bitrateFromText(text: String?): String {
-        // Channel tokens (e.g. "5.1") are dropped first so a number like "5.1.9000"
-        // cannot be misread as the bitrate "1.9000 Kbps".
+
         val m = BITRATE_RE.find(CHANNELS_RE.replace(text.orEmpty(), " ")) ?: return ""
         val v = m.groupValues[1].toDoubleOrNull() ?: return ""
         val mbps = if (m.groupValues[2].lowercase().startsWith("mb")) v else v / 1000.0

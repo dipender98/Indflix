@@ -74,8 +74,7 @@ object FourKHDHubResolver : ProviderResolver {
             ).sortedByDescending { GatewayKit.releaseHeightOf(it.title) }.take(8)
             val out = mutableListOf<RawStream>()
             for (item in items) {
-                // Keep every language name from the source data for the audio label; hubLangOf
-                // remains the priority bucket ("Multi" for Hindi+others) and is not shown.
+
                 val langNames = LinkNaming.languageNames(item.languages)
                 val lang = langNames.joinToString(", ")
                 val audioLang = LinkNaming.languageLabel(item.languages).ifBlank { lang }
@@ -191,7 +190,7 @@ object FourKHDHubResolver : ProviderResolver {
     internal fun hubLangOf(languages: String): String {
         val s = languages.lowercase()
         return when {
-            // Hindi mixed with any other listed language is the ambiguity bucket (priority only).
+
             s.contains("hindi") && HUB_OTHER_LANG.containsMatchIn(s) -> "Multi"
             s.contains("hindi") -> "Hindi"
             else -> LinkNaming.languageLabel(languages).ifBlank { "" }

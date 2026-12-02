@@ -25,10 +25,7 @@ import com.indstream.RawStream
 import com.indstream.ServerSpec
 import com.indstream.TitleMatch
 import com.indstream.TmdbService
-/**
- * Tooniboy exposes a small JSON search API and one page per episode/movie.
- * Supported mirrors resolve to verified HLS or loopback MP4 streams.
- */
+
 object TooniboyResolver : ProviderResolver {
 
     override val id = "tooniboy"

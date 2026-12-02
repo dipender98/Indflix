@@ -1,6 +1,5 @@
 package com.indstream
 
-
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.app
@@ -25,7 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-
 
 object PlaybackHeaders {
 
@@ -56,4 +54,3 @@ object PlaybackHeaders {
         return if (port > 0) "$scheme://$host:$port" else "$scheme://$host"
     }
 }
-

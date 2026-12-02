@@ -1,9 +1,5 @@
 package com.indstream
 
-/**
- * Minimal interpreter for the tiny player WASM blobs used by some embeds. Only the
- * integer and memory opcodes those blobs contain are implemented.
- */
 object WasmByteMixer {
 
     fun xorKey(payload: ByteArray): ByteArray? {

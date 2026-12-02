@@ -35,7 +35,6 @@ object MovieBoxResolver : ProviderResolver {
     private const val MOVIEBOX_TOKEN_TTL_MS = 6 * 60 * 60 * 1000L
     private const val MOVIEBOX_THROTTLE_RETRY_MS = 2_000L
 
-    // moviebox-specific regexes (moved from StreamEngine header)
     private val NON_ALNUM_LOWER = Regex("""[^a-z0-9]""")
     private val MOVIEBOX_SEASON_END = Regex("""\s+S(\d+)(?:\s*-\s*S?(\d+))?$""", RegexOption.IGNORE_CASE)
     private val MOVIEBOX_SEASON_SUFFIX = Regex("""\s+S\d+(?:\s*-\s*S?\d+)?$""", RegexOption.IGNORE_CASE)
@@ -92,7 +91,7 @@ internal suspend fun fetchMovieBoxBearer(forceRefresh: Boolean): String? {
         url.contains("macdn.aoneroom.com/other/", ignoreCase = true)
 
     private const val MOVIEBOX_MOBILE_SIGN_KEY = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
-    // Known API hosts for this provider.
+
     private val MOVIEBOX_MOBILE_HOSTS = listOf(
         "https://api6.aoneroom.com", "https://api5.aoneroom.com", "https://api4.aoneroom.com",
         "https://api4sg.aoneroom.com", "https://api3.aoneroom.com", "https://api6sg.aoneroom.com",
@@ -229,7 +228,7 @@ internal suspend fun fetchMovieBoxBearer(forceRefresh: Boolean): String? {
             MOVIEBOX_DUB_LANGUAGES[dub.optString("lanCode", "").lowercase()]?.let { return it }
             val named = dub.optString("lanName", "")
                 .replace(Regex("""\s*dub\b""", RegexOption.IGNORE_CASE), "").trim()
-            // Declared name/code evidence, not the 9-language whitelist only.
+
             val code = dub.optString("lanCode", "").takeIf { it.isNotBlank() }
             val canonical = LinkNaming.languageNameOrNull(named) ?: code?.let { LinkNaming.languageNameOrNull(it) }
             return canonical ?: LinkNaming.canonicalSubtitleName(named)

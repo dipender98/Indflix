@@ -109,7 +109,6 @@ object ManifestLanguageProxy {
         return LinkNaming.languageCode(attrs["NAME"])
     }
 
-
     private fun ensureServer(): Int? {
         port.takeIf { it > 0 }?.let { return it }
         return synchronized(serverLock) {

@@ -2,6 +2,9 @@ package com.indstream.kit
 
 import android.util.Log
 import com.lagradost.cloudstream3.app
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 import com.indstream.Base64Kit
@@ -10,7 +13,6 @@ import com.indstream.LinkNaming
 import com.indstream.RawStream
 import com.indstream.ServerSpec
 import com.indstream.TmdbService
-// Shared wecollege (movy/vidy) crypto and source cascade helpers.
 
     internal val MOVY_GOLDEN = 0x9e3779b9.toInt()
     internal val MOVY_MAGIC = byteArrayOf(109, 118, 109, 49)
@@ -179,34 +181,41 @@ import com.indstream.TmdbService
             "tmdbId" to tmdbId.toString(),
             "imdbId" to meta?.imdbId.orEmpty(),
         )
-        val out = LinkedHashMap<String, RawStream>()
-        val deadline = System.currentTimeMillis() + 18_000L
-        for (lane in lanes) {
-            if (out.size >= 6 || System.currentTimeMillis() > deadline) break
-            val query = params.joinToString("&") { "${it.first}=${it.second}" } +
-                "&enc=2&seed=" + java.net.URLEncoder.encode(seed, "UTF-8")
-            val cipher = withTimeoutOrNull(laneTimeoutSec * 1000L) {
-                catching {
-                    app.get("$base/$lane/sources?$query", timeout = laneTimeoutSec, headers = headers).text
-                }.getOrNull()
-            } ?: continue
-            val plain = movyDecrypt(cipher, seed, tmdbId) ?: continue
-            for (s in movySources(plain)) {
-                if (out.containsKey(s.url)) continue
-                val height = movyHeight(s.quality)
-                if (height <= 0 || height >= 720) {
-                    val isDash = s.url.contains(".mpd", ignoreCase = true)
-                    out[s.url] = RawStream(
-                        serverId = spec.id, serverName = spec.name,
-                        url = s.url, isM3u8 = s.url.contains(".m3u8", true) || isDash,
-                        referer = referer, qualityHint = height,
-                        audioLabel = movyAudio(s.quality),
-                        extraHeaders = headers,
-                        isDash = isDash,
-                    )
-                }
+        val out = java.util.concurrent.ConcurrentHashMap<String, RawStream>()
+
+        withTimeoutOrNull(18_000L) {
+            coroutineScope {
+                lanes.map { lane ->
+                    async {
+                        val query = params.joinToString("&") { "${it.first}=${it.second}" } +
+                            "&enc=2&seed=" + java.net.URLEncoder.encode(seed, "UTF-8")
+                        val cipher = withTimeoutOrNull(laneTimeoutSec * 1000L) {
+                            catching {
+                                app.get("$base/$lane/sources?$query", timeout = laneTimeoutSec, headers = headers).text
+                            }.getOrNull()
+                        } ?: return@async
+                        val plain = movyDecrypt(cipher, seed, tmdbId) ?: return@async
+                        for (s in movySources(plain)) {
+                            val height = movyHeight(s.quality)
+                            if (height <= 0 || height >= 720) {
+                                val isDash = s.url.contains(".mpd", ignoreCase = true)
+                                out.putIfAbsent(
+                                    s.url,
+                                    RawStream(
+                                        serverId = spec.id, serverName = spec.name,
+                                        url = s.url, isM3u8 = s.url.contains(".m3u8", true) || isDash,
+                                        referer = referer, qualityHint = height,
+                                        audioLabel = movyAudio(s.quality),
+                                        extraHeaders = headers,
+                                        isDash = isDash,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }.awaitAll()
             }
         }
         Log.d(logTag, "cascade got ${out.size} sources for $type/$tmdbId")
-        return out.values.toList()
+        return out.values.toList().take(6)
     }

@@ -23,10 +23,7 @@ import org.jsoup.Jsoup
 
 import com.indstream.kit.probeAudioHeight
 import com.indstream.kit.probeAudioInlineHeight
-/**
- * Generic fallback resolver: JSON API path, then embed fetch + unwrap + direct harvest,
- * extractor registry, JS harvest and video tag. Used when no specific resolver is registered.
- */
+
 object DefaultResolver : ProviderResolver {
 
     override val id = "__default__"
@@ -189,7 +186,7 @@ object DefaultResolver : ProviderResolver {
                 audioLabel = label, inlineManifest = inlineManifest,
             ))
         } else if (inlineManifest != null) {
-            // A manifest without a media URL cannot be handed to the player.
+
             Log.w("IndStream", "${spec.id}: inline manifest without a media URL cannot be played (skipped)")
         }
 

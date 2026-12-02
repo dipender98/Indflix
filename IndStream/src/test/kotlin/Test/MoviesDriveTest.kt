@@ -13,11 +13,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Dedicated coverage for the MoviesDrive download-farm provider.
- * The provider searches via poster cards and resolves files from archive
- * pages or hubcloud search-recover APIs keyed by episode tags.
- */
 class MoviesDriveTest {
 
     private val spec get() = ServerFarm.allServers.first { it.id == "moviesdrive" }

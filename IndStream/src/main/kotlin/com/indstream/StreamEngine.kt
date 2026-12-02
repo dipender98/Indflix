@@ -1,6 +1,5 @@
 package com.indstream
 
-
 import android.util.Log
 import com.indstream.kit.Reporting
 import com.indstream.kit.FastStartCache
@@ -23,7 +22,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -33,13 +31,8 @@ import org.jsoup.Jsoup
 
 object StreamEngine {
 
-    private const val STREAMING_WORKERS = 4
-    private const val DOWNLOAD_WORKERS = 4
-    private const val ANIME_WORKERS = 2
     private const val SUBTITLE_PROBE_CONCURRENCY = 6
     private const val SUBTITLE_PROBE_TIMEOUT_MS = 2_500L
-
-
 
     private data class ResolveAttempt(
         val streams: List<RawStream>,
@@ -91,11 +84,6 @@ object StreamEngine {
             }
         }
         if (servers.isEmpty()) return
-        val semaphores = mapOf(
-            ServerTier.STREAMING to Semaphore(STREAMING_WORKERS),
-            ServerTier.ANIME to Semaphore(ANIME_WORKERS),
-            ServerTier.DOWNLOAD to Semaphore(DOWNLOAD_WORKERS),
-        )
         val tierRank = mapOf(
             ServerTier.STREAMING to 0,
             ServerTier.ANIME to 1,
@@ -107,11 +95,9 @@ object StreamEngine {
         )
         coroutineScope {
             orderedServers.map { spec ->
+
                 async {
-                    val sem = semaphores.getValue(spec.tier)
-                    sem.acquire()
-                    try {
-                        val serverStart = System.currentTimeMillis()
+                    val serverStart = System.currentTimeMillis()
                         val dual = spec.supportsImdb(type)
                         val raceSpec = if (dual) spec.copy(recordHealth = false) else spec
                         val serverImdb = when {
@@ -225,7 +211,6 @@ object StreamEngine {
                                 "${System.currentTimeMillis() - serverStart}ms")
                             onBatch(spec.id, streams)
                         }
-                    } finally { sem.release() }
                 }
             }.awaitAll()
         }
@@ -255,19 +240,13 @@ object StreamEngine {
         if (!probeManifests) {
             val dead = withTimeoutOrNull(3000L) {
                 coroutineScope {
-                    val gate = Semaphore(6)
                     streams.filter { it.url.isNotBlank() && it.inlineManifest.isNullOrBlank() }
                         .map { raw ->
                             async {
-                                gate.acquire()
-                                try {
-                                    HttpKit.aliveCheck(
-                                        raw.url, raw.referer, raw.extraHeaders,
-                                        strict = raw.serverId.equals("gdmirror", true),
-                                    ).takeIf { it == false }?.let { raw.url }
-                                } finally {
-                                    gate.release()
-                                }
+                                HttpKit.aliveCheck(
+                                    raw.url, raw.referer, raw.extraHeaders,
+                                    strict = raw.serverId.equals("gdmirror", true),
+                                ).takeIf { it == false }?.let { raw.url }
                             }
                         }.awaitAll().filterNotNull()
                 }
@@ -289,12 +268,84 @@ object StreamEngine {
             val masterText: String? = null,
             val imageOnly: Boolean = false,
         )
-        val preResolved = coroutineScope {
-            val probeGate = Semaphore(4)
+        val resolvedAll = java.util.Collections.synchronizedList(mutableListOf<ResolvedEmit>())
+        val floorDroppedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        val emittedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        val emitMutex = kotlinx.coroutines.sync.Mutex()
+
+        suspend fun tryEmit(r: ResolvedEmit) {
+            if (r.imageOnly) return
+            val raw = r.raw
+            if (!passesQualityFloor(r.fullHeight)) {
+                floorDroppedByServer.merge(raw.serverId, 1, Int::plus)
+                return
+            }
+            emitMutex.withLock {
+                if (emitted.contains(raw.url)) return@withLock
+                emitted.add(raw.url)
+                emittedByServer.merge(raw.serverId, 1, Int::plus)
+
+                val linkHeaders = PlaybackHeaders.forStream(raw.referer, raw.extraHeaders)
+
+                val isAdaptive = raw.isM3u8
+                val quality = r.fullHeight.takeIf { it > 0 }
+                    ?: LinkNaming.qualityHeight(raw.mediaLabel, raw.serverName)
+                val linkType = if (raw.isDash) ExtractorLinkType.DASH
+                else if (isAdaptive) ExtractorLinkType.M3U8
+                else ExtractorLinkType.VIDEO
+
+                val master = (r.masterText ?: raw.inlineManifest)?.takeIf { !raw.isDash && isAdaptive }
+                val languages = master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
+                val splitAudio = raw.serverId.equals("multimovies", true) || raw.serverId.equals("gdmirror", true)
+                val variants = if (!splitAudio && languages.size > 1) {
+                    languages.map { lang ->
+                        lang to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url, lang) } ?: raw.url)
+                    }
+                } else {
+
+                    listOf("" to raw.url)
+                }
+                val playUrls = HashSet<String>()
+                variants.forEach { (lang, playUrl) ->
+                    if (!playUrls.add(playUrl)) return@forEach
+                    emitted.add(playUrl)
+                    val audioTag = lang.ifBlank { r.tagLabel }
+                    val label = LinkNaming.displayName(
+                        serverName = raw.serverName,
+                        audioLabel = audioTag,
+                        sizeLabel = raw.sizeLabel.takeIf { it.isNotBlank() },
+                        mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
+                        originalLang = originalLang,
+                        hostLabel = LinkNaming.hostLabel(playUrl),
+                    )
+                    val sourceLabel = LinkNaming.priorityName(
+                        serverName = raw.serverName,
+                        audioLabel = audioTag,
+                        mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
+                        originalLang = originalLang,
+                    )
+                    val bridged = if (LocalStreamBridge.shouldBridge(
+                            playUrl, linkHeaders, isAdaptive, raw.obfuscationKey, raw.requiresBridge,
+                        )
+                    ) {
+                        LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey) ?: playUrl
+                    } else playUrl
+                    onLink(newExtractorLink(
+                        source = sourceLabel, name = label,
+                        url = bridged, type = linkType,
+                    ) {
+                        referer = PlaybackHeaders.header(linkHeaders, "Referer").orEmpty()
+                        this.quality = quality
+                        this.headers = linkHeaders
+                    })
+                }
+            }
+        }
+
+        coroutineScope {
             ranked.map { raw ->
                 async {
-                    probeGate.withPermit {
-                        when {
+                    val r = when {
                             raw.isDash && probeManifests -> {
                                 val t0 = System.currentTimeMillis()
                                 val mpdText = fetchMasterText(raw, timeoutSec = 4)
@@ -317,14 +368,13 @@ object StreamEngine {
                                     else -> masterText?.let { System.currentTimeMillis() - t0 }
                                 }
                                 val h = (ManifestKit.bestHeightOf(masterText, raw.url).takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
-                                // The manifest's own audio declaration is the most specific data; it
-                                // overrides a coarser label stamped earlier in the chain.
+
                                 val tag = audioTagOf(raw, masterText)
                                 val imageOnly = hlsLooksLikeImageOrAd(raw, masterText)
                                 ResolvedEmit(raw, h, tag, fetchMs, masterText, imageOnly)
                             }
                             !raw.isM3u8 && probeManifests -> {
-                                // Skip the network probe when quality is already known from the label.
+
                                 val t0 = System.currentTimeMillis()
                                 val measured = if (raw.qualityHint > 0) 0
                                 else HttpKit.resolveHeight(raw.url, raw.referer, raw.extraHeaders)
@@ -349,20 +399,25 @@ object StreamEngine {
                                 ResolvedEmit(raw, fullHeight, tag)
                             }
                         }
-                    }
+                        resolvedAll.add(r)
+                        tryEmit(r)
                 }
             }.awaitAll()
         }
+        val imageDropped = resolvedAll.count { it.imageOnly }
+        if (imageDropped > 0) {
+            Log.i("IndStream", "dropped $imageDropped image/ad HLS link(s)")
+        }
         if (probeManifests) {
             if (onResolved != null) {
-                val probed = preResolved
+                val probed = resolvedAll
                     .filter { it.tagLabel.isNotBlank() && it.tagLabel != it.raw.audioLabel }
                     .associate { it.raw.url to it.tagLabel }
                 if (probed.isNotEmpty()) onResolved(probed)
             }
             if (onManifest != null) {
                 val manifests = HashMap<String, String>()
-                for (r in preResolved) {
+                for (r in resolvedAll) {
                     val text = r.masterText ?: continue
                     if (!r.raw.isM3u8 || r.raw.isDash) continue
                     if (ManifestLanguageProxy.declaredLanguages(text).size <= 1) continue
@@ -372,86 +427,10 @@ object StreamEngine {
             }
             if (onHeight != null) {
                 val heights = HashMap<String, Int>()
-                for (r in preResolved) {
+                for (r in resolvedAll) {
                     if (r.fullHeight > 0) heights[r.raw.url] = r.fullHeight
                 }
                 if (heights.isNotEmpty()) onHeight(heights)
-            }
-        }
-        val playable = preResolved.filterNot { it.imageOnly }
-        if (playable.size < preResolved.size) {
-            Log.i("IndStream", "dropped ${preResolved.size - playable.size} image/ad HLS link(s)")
-        }
-        val ordered = playable.sortedBy { speedRankMs(it.fetchMs, it.tagLabel) }
-
-        val floorDroppedByServer = HashMap<String, Int>()
-        val emittedByServer = HashMap<String, Int>()
-
-        ordered.forEach { r ->
-            val raw = r.raw
-            if (!passesQualityFloor(r.fullHeight)) {
-                floorDroppedByServer.merge(raw.serverId, 1, Int::plus)
-                return@forEach
-            }
-            if (emitted.contains(raw.url)) return@forEach
-            emitted.add(raw.url)
-            emittedByServer.merge(raw.serverId, 1, Int::plus)
-
-            val linkHeaders = PlaybackHeaders.forStream(raw.referer, raw.extraHeaders)
-
-            val isAdaptive = raw.isM3u8
-            val quality = r.fullHeight.takeIf { it > 0 }
-                ?: LinkNaming.qualityHeight(raw.mediaLabel, raw.serverName)
-            val linkType = if (raw.isDash) ExtractorLinkType.DASH
-            else if (isAdaptive) ExtractorLinkType.M3U8
-            else ExtractorLinkType.VIDEO
-
-            val master = (r.masterText ?: raw.inlineManifest)?.takeIf { !raw.isDash && isAdaptive }
-            val languages = master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
-            val splitAudio = raw.serverId.equals("multimovies", true) || raw.serverId.equals("gdmirror", true)
-            val variants = if (!splitAudio && languages.size > 1) {
-                languages.map { lang ->
-                    lang to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url, lang) } ?: raw.url)
-                }
-            } else {
-                // GD/MultiMovies manifests already carry valid relative URIs and their
-                // segment hosts are sensitive to the player Referer. Keep the original
-                // manifest and let the local bridge add headers to every child request.
-                listOf("" to raw.url)
-            }
-            val playUrls = HashSet<String>()
-            variants.forEach { (lang, playUrl) ->
-                if (!playUrls.add(playUrl)) return@forEach
-                emitted.add(playUrl)
-                val audioTag = lang.ifBlank { r.tagLabel }
-                val label = LinkNaming.displayName(
-                    serverName = raw.serverName,
-                    audioLabel = audioTag,
-                    sizeLabel = raw.sizeLabel.takeIf { it.isNotBlank() },
-                    mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
-                    originalLang = originalLang,
-                    hostLabel = LinkNaming.hostLabel(playUrl),
-                )
-                val sourceLabel = LinkNaming.priorityName(
-                    serverName = raw.serverName,
-                    audioLabel = audioTag,
-                    mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
-                    originalLang = originalLang,
-                )
-                val bridged = if (LocalStreamBridge.shouldBridge(
-                        playUrl, linkHeaders, isAdaptive, raw.obfuscationKey, raw.requiresBridge,
-                    )
-                ) {
-                    LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey) ?: playUrl
-                } else playUrl
-                onLink(newExtractorLink(
-                    source = sourceLabel, name = label,
-                    url = bridged, type = linkType,
-                ) {
-                    referer = PlaybackHeaders.header(linkHeaders, "Referer").orEmpty()
-                    this.quality = quality
-                    this.headers = linkHeaders
-                })
             }
         }
         floorDroppedByServer.forEach { (sid, n) ->
@@ -460,20 +439,16 @@ object StreamEngine {
             }
         }
         if (onSubtitle != null) {
-            emitSubtitles(liveSet, ordered.associate { it.raw.url to it.masterText }, onSubtitle)
+            val playable = resolvedAll.filterNot { it.imageOnly }
+            emitSubtitles(liveSet, playable.associate { it.raw.url to it.masterText }, onSubtitle)
         }
         return emitted
     }
 
-    /** Warms the subtitle cache without emitting anything, used by background preloads. */
     suspend fun cacheSubtitles(streams: List<RawStream>) {
         emitSubtitles(streams, emptyMap(), null)
     }
 
-    /**
-     * Resolves manifest audio declarations and patches cached labels, manifests and heights,
-     * so later cache replays keep the accurate data instead of the coarser harvest metadata.
-     */
     suspend fun warmAudioLabels(streams: List<RawStream>, cacheKey: String) {
         val targets = streams.filter { it.url.isNotBlank() && (it.isM3u8 || it.isDash) }
         if (targets.isEmpty()) return
@@ -483,21 +458,16 @@ object StreamEngine {
         coroutineScope {
             targets.map { raw ->
                 async {
-                    warmLabelGate.acquire()
-                    try {
-                        val text = fetchMasterText(raw)
-                        if (!text.isNullOrBlank()) {
-                            manifestAudioLabel(text).takeIf { it.isNotBlank() }?.let { labels[raw.url] = it }
-                            if (raw.isM3u8 && !raw.isDash &&
-                                ManifestLanguageProxy.declaredLanguages(text).size > 1
-                            ) {
-                                manifests[raw.url] = text
-                            }
-                            ManifestKit.bestHeightOf(text, raw.url).takeIf { it > 0 }
-                                ?.let { heights[raw.url] = it }
+                    val text = fetchMasterText(raw)
+                    if (!text.isNullOrBlank()) {
+                        manifestAudioLabel(text).takeIf { it.isNotBlank() }?.let { labels[raw.url] = it }
+                        if (raw.isM3u8 && !raw.isDash &&
+                            ManifestLanguageProxy.declaredLanguages(text).size > 1
+                        ) {
+                            manifests[raw.url] = text
                         }
-                    } finally {
-                        warmLabelGate.release()
+                        ManifestKit.bestHeightOf(text, raw.url).takeIf { it > 0 }
+                            ?.let { heights[raw.url] = it }
                     }
                 }
             }.awaitAll()
@@ -507,16 +477,8 @@ object StreamEngine {
         FastStartCache.patchHeights(cacheKey, heights)
     }
 
-    private val warmLabelGate = Semaphore(6)
-
-
-    /**
-     * Audio tag for an emitted stream: the manifest's own declaration first, a declared source
-     * label as fallback. Undetermined declarations resolve to blank, so nothing is guessed.
-     */
     internal fun audioTagOf(raw: RawStream, masterText: String?): String =
         manifestAudioLabel(masterText).ifBlank { raw.audioLabel }.orEmpty()
-
 
     private suspend fun fetchMasterText(raw: RawStream, timeoutSec: Int = 3): String? {
         if (!raw.obfuscationKey.isNullOrBlank()) return raw.inlineManifest
@@ -563,24 +525,18 @@ object StreamEngine {
         if (pending.isEmpty()) return
 
         coroutineScope {
-            val gate = Semaphore(SUBTITLE_PROBE_CONCURRENCY)
             pending.map { raw ->
                 async {
-                    gate.acquire()
-                    try {
-                        val text = withTimeoutOrNull(SUBTITLE_PROBE_TIMEOUT_MS) {
-                            catching { app.get(raw.url, timeout = 3, headers = subtitleProbeHeaders(raw)).text }
-                                .getOrNull()
-                        }
-                        if (text.isNullOrBlank()) return@async
-                        val tracks = SubtitleKit.fromMaster(ManifestKit.parseMaster(text, raw.url), raw.url)
-                        FastStartCache.markSubtitlesProbed(raw.url)
-                        if (tracks.isEmpty()) return@async
-                        FastStartCache.putSubtitles(raw.url, tracks)
-                        deliver(raw, tracks)
-                    } finally {
-                        gate.release()
+                    val text = withTimeoutOrNull(SUBTITLE_PROBE_TIMEOUT_MS) {
+                        catching { app.get(raw.url, timeout = 3, headers = subtitleProbeHeaders(raw)).text }
+                            .getOrNull()
                     }
+                    if (text.isNullOrBlank()) return@async
+                    val tracks = SubtitleKit.fromMaster(ManifestKit.parseMaster(text, raw.url), raw.url)
+                    FastStartCache.markSubtitlesProbed(raw.url)
+                    if (tracks.isEmpty()) return@async
+                    FastStartCache.putSubtitles(raw.url, tracks)
+                    deliver(raw, tracks)
                 }
             }.awaitAll()
         }
@@ -600,7 +556,6 @@ object StreamEngine {
         return file
     }
 
-
     internal fun speedRankMs(fetchMs: Long?, tagLabel: String): Double {
         if (fetchMs == null) return Double.MAX_VALUE
         val boost = when (LinkNaming.languageTag(tagLabel)) {
@@ -612,8 +567,6 @@ object StreamEngine {
         return fetchMs / boost
     }
 
-
-
     internal suspend fun resolveOne(
         spec: ServerSpec,
         tmdbId: Int,
@@ -624,12 +577,8 @@ object StreamEngine {
         keyType: ServerIdType = spec.idType,
     ): List<RawStream> = ResolveSupport.resolveOne(spec, tmdbId, imdbId, type, season, episode, keyType)
 
-
-
-
     internal suspend fun probeServer(spec: ServerSpec): Boolean {
-        // A provider is considered up when at least one of the sample titles
-        // (2 movies + 1 series) returns streams; down only if all return nothing.
+
         val targets = if (spec.animeOnly) listOf(
             Triple(PROBE_ANIME_TMDB_ID.toInt(), null, "movie"),
             Triple(PROBE_ANIME_MOVIE2_TMDB_ID, null, "movie"),
@@ -649,7 +598,7 @@ object StreamEngine {
                     resolveOne(probeSpec, tmdbId, imdbId, type, season, episode)
                 }.getOrNull()
             }
-            // Up if at least one sample title returns streams.
+
             if (!streams.isNullOrEmpty()) return true
         }
         return false
@@ -664,19 +613,6 @@ object StreamEngine {
     private const val PROBE_ANIME_TMDB_ID = "129"
     private const val PROBE_ANIME_MOVIE2_TMDB_ID = 372058
     private const val PROBE_ANIME_SERIES_TMDB_ID = 31911
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     private fun validMediaUrl(value: String): Boolean {
         val uri = runCatching { java.net.URI(value.trim()) }.getOrNull() ?: return false
@@ -728,11 +664,8 @@ object StreamEngine {
         return type.startsWith("image/") || type.contains("text/html") || type.contains("application/json")
     }
 
-
-
     private val lastFarmProbeAt = java.util.concurrent.atomic.AtomicLong(0L)
     private const val FARM_REPROBE_COOLDOWN_MS = 15_000L
-
 
     const val FAST_START_MAX_MS: Long = 45_000L
 

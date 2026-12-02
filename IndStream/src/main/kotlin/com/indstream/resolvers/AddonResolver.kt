@@ -17,10 +17,7 @@ import com.indstream.LinkNaming
 import com.indstream.ServerIdType
 import com.indstream.ServerSpec
 import com.indstream.Settings
-/**
- * Stremio-compatible addon support. Nuvio uses the same manifest and stream protocol, so both
- * are handled by the same parser.
- */
+
 object AddonResolver : ProviderResolver {
 
     override val id = SERVER_ID
@@ -37,7 +34,6 @@ object AddonResolver : ProviderResolver {
         }
         return resolveFor(addonId, ctx.type, ctx.season, ctx.episode)
     }
-
 
     const val SERVER_ID = "stremio"
     const val SAMPLE_IMDB = "tt1375666"
@@ -260,9 +256,7 @@ object AddonResolver : ProviderResolver {
     internal fun streamAudioLabel(source: StreamSource): String {
         val detail = listOf(source.title, source.description)
             .flatMap { it.lineSequence().toList() }
-            // Remove only the subtitle clause, never a whole line: audio languages that share a
-            // line with a subtitle mention (e.g. "Audio: Hindi, English | Subtitles: English")
-            // must not be lost.
+
             .map { line ->
                 if (SUBTITLE_LINE.containsMatchIn(line)) {
                     line.split(SEG_CLAUSE)
@@ -275,11 +269,7 @@ object AddonResolver : ProviderResolver {
             }
             .filter { it.isNotBlank() }
             .joinToString("\n")
-        // The stream name/title is a release or button label, so it is declared evidence:
-        // e.g. "Movie.2024.HINDI.1080p" or "Hindi Dubbed". A plain title without a language
-        // word contributes nothing, so it still yields blank ("Unknown") honestly.
-        // `languages` is an explicit provider field (codes are valid there); name/title/detail
-        // are free-form release text, where a two-letter word like "It" is not Italian.
+
         val declaredLanguages = LinkNaming.languageLabel(source.languages).orEmpty()
         if (declaredLanguages.isNotBlank()) return declaredLanguages
         val freeText = listOf(source.name, source.title, detail)

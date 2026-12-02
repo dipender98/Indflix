@@ -38,10 +38,10 @@ object VidLinkResolver : ProviderResolver {
         val origin = h?.optString("origin")?.takeIf { it.isNotBlank() }
         val out = LinkedHashMap<String, String>()
         if (referer == null && origin == null) {
-            // One CDN rejects browser UAs and any Referer header.
+
             out["User-Agent"] = "ExoPlayer"
         } else {
-            // Another CDN requires a browser UA plus the API-provided origin/referer.
+
             out["User-Agent"] = HttpKit.userAgent
             referer?.let { out["Referer"] = it }
             origin?.let { out["Origin"] = it }

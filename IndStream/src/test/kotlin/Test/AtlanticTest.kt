@@ -4,7 +4,6 @@ import com.indstream.resolvers.AtlanticResolver
 
 import com.indstream.kit.passesQualityFloor
 
-
 import com.indstream.ManifestKit
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
@@ -82,7 +81,7 @@ class AtlanticTest {
 
     @Test
     fun decrypt_knownVector() {
-        // AES-256-GCM: iv(12) || ciphertext || tag(16), prefixed with ms_.
+
         val payload = "ms_000102030405060708090a0b9ef7f55340ef5d8f95099b6f44dd7dc5f73da7a2094a2b61015a9f08e047f434b6f455497d6cf10a4dc66d5ee812d304af61190813950d"
         assertEquals(
             "https://example.test/stream/master.m3u8",
@@ -96,7 +95,7 @@ class AtlanticTest {
         assertNull(AtlanticResolver.atlanticDecryptSource("ms_zzzz"))
         assertNull(AtlanticResolver.atlanticDecryptSource(""))
         assertNull(AtlanticResolver.atlanticDecryptSource(null))
-        // Tampered tag must fail authentication.
+
         val tampered = "ms_000102030405060708090a0b9ef7f55340ef5d8f95099b6f44dd7dc5f73da7a2094a2b61015a9f08e047f434b6f455497d6cf10a4dc66d5ee812d304af61190813950e"
         assertNull(AtlanticResolver.atlanticDecryptSource(tampered))
     }

@@ -4,7 +4,6 @@ import com.indstream.resolvers.NetMirrorResolver
 
 import com.indstream.kit.withJsonSubtitles
 
-
 import com.indstream.RawStream
 
 import com.indstream.ServerFarm
@@ -46,12 +45,12 @@ class NetMirrorTest {
         assertEquals("Telugu", NetMirrorResolver.netmirrorDubLabel("Telugu dub", isOriginal = false))
         assertEquals("Bengali", NetMirrorResolver.netmirrorDubLabel("Bengali dub", isOriginal = false))
         assertEquals("Gujarati", NetMirrorResolver.netmirrorDubLabel("Gujarati dub", isOriginal = false))
-        // Any declared language is evidence, not just English + the 9 Indian dubs.
+
         assertEquals("Russian", NetMirrorResolver.netmirrorDubLabel("Russian dub", isOriginal = false))
         assertEquals("French", NetMirrorResolver.netmirrorDubLabel("French dub", isOriginal = false))
         assertEquals("Japanese", NetMirrorResolver.netmirrorDubLabel("Japanese", isOriginal = false))
         assertEquals("Arabic", NetMirrorResolver.netmirrorDubLabel("Arabic sub", isOriginal = false))
-        // Undeclared junk / unparseable labels stay null.
+
         assertNull(NetMirrorResolver.netmirrorDubLabel("ptbr dub", isOriginal = false))
         assertNull(NetMirrorResolver.netmirrorDubLabel("esla dub", isOriginal = false))
         assertNull(NetMirrorResolver.netmirrorDubLabel("Default", isOriginal = false))

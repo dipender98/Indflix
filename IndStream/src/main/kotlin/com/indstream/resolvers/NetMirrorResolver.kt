@@ -186,7 +186,7 @@ object NetMirrorResolver : ProviderResolver {
         ManifestKit.INDIAN_DUB_LANGUAGES.firstOrNull { d ->
             d.canonical.equals(base, ignoreCase = true) || d.names.any { it.equals(base, ignoreCase = true) }
         }?.canonical?.let { return it }
-        // Any other declared language (Japanese, Korean, French, ...) is evidence too.
+
         return LinkNaming.languageNameOrNull(base)
     }
 }

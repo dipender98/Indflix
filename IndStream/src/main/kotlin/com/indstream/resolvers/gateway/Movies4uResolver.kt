@@ -108,7 +108,7 @@ object Movies4uResolver : ProviderResolver {
                     listOf(direct)
                 } else {
                     val linksPageUrl = group.links.firstOrNull() ?: continue
-                    // Every quality on a movie post points at the same links page; fetch once.
+
                     val fileGroups = linksPageCache[linksPageUrl] ?: m4uGroups(
                         fetchText(linksPageUrl, postUrl, timeoutSec = 10) ?: continue,
                         linksPageUrl,
@@ -165,7 +165,6 @@ object Movies4uResolver : ProviderResolver {
 
     internal data class FileGroup(val heading: String, val links: List<String>)
 
-    /** Splits a download page into "heading -> file host links" groups (h4/h5 followed by a buttons div). */
     internal fun m4uGroups(html: String, base: String): List<FileGroup> {
         val doc = Jsoup.parse(html, base)
         val out = mutableListOf<FileGroup>()
@@ -197,7 +196,6 @@ object Movies4uResolver : ProviderResolver {
         return out
     }
 
-    /** Episode number from headings such as "-:Episodes: 4:-" or "S02E04". */
     internal fun m4uEpisodeOf(heading: String): Int? {
         Regex("""(?i)episodes?[\s._:\-]*0?(\d{1,4})""").find(heading)?.let {
             return it.groupValues[1].toIntOrNull()
@@ -211,7 +209,6 @@ object Movies4uResolver : ProviderResolver {
         return null
     }
 
-    // Prefer the post's concrete language list when the heading only signals multi audio.
     internal fun groupAudioLabel(heading: String, postAudio: String): String {
         val headingAudio = LinkNaming.languageLabel(heading, includeCodes = false)
         val richerPost = LinkNaming.languageNames(postAudio).size > LinkNaming.languageNames(headingAudio).size

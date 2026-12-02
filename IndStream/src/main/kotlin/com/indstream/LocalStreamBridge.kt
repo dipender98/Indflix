@@ -12,11 +12,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-/**
- * Loopback HTTP bridge for providers that need custom headers or rewrite signed URLs.
- * It serves HLS/DASH manifests with every child URI routed back through this server, and
- * proxies media ranges so the player sees one stable local URL.
- */
 object LocalStreamBridge {
     private const val HOST = "127.0.0.1"
     private const val MAX_ENTRIES = 2048
@@ -116,7 +111,7 @@ object LocalStreamBridge {
         val clean = url.substringBefore('?').substringBefore('#').lowercase()
         if (clean.contains(".m3u8") || clean.contains(".mpd") || clean.endsWith(".txt")) return true
         if (clean.contains("/api/stream/")) return !clean.substringAfterLast('/').contains('.')
-        // Some mirrors serve HLS variants from token paths without an extension.
+
         return clean.contains("/m/") ||
             (clean.contains("/hls/") && !clean.substringAfterLast('/').contains('.'))
     }

@@ -45,8 +45,7 @@ class TooniboyLiveCheckTest {
             val alive = HttpKit.aliveCheck(s.url, s.referer, s.extraHeaders) != false
             println("  ${s.qualityHint}p alive=$alive referer=${s.referer?.take(60)} url=${s.url.take(80)}")
         }
-        // Upstream mirror tokens expire, so a movie can be a clean miss; the episode
-        // assertion below is the stable playability gate for this provider.
+
         assertTrue(out.all { it.url.startsWith("http") })
     }
 

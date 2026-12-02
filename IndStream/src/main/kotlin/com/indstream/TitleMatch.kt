@@ -1,6 +1,5 @@
 package com.indstream
 
-
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.app
@@ -25,7 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-
 
 object TitleMatch {
 
@@ -111,12 +109,11 @@ object TitleMatch {
         if (q.isBlank() || t.isBlank()) return q == t
         val qTokens = q.split(" ")
         val tTokens = t.split(" ")
-        // Sequel/number tokens must match a candidate token exactly, not just as a prefix,
-        // so "Jailer" cannot satisfy a "Jailer 2" query (and vice versa).
+
         val qNums = qTokens.filter { it.all { c -> c.isDigit() } }
         if (qNums.isNotEmpty() && !qNums.all { n -> tTokens.contains(n) }) return false
         val dist = titleDistance(q, t)
-        // Without a year to disambiguate, require a strong title match.
+
         val threshold = if (queryYear == null) 0.85 else 0.7
         return dist >= threshold
     }
@@ -135,5 +132,3 @@ object TitleMatch {
         return YEAR_TOKEN.find(raw)?.value?.toIntOrNull()
     }
 }
-
-

@@ -1,6 +1,5 @@
 package com.indstream
 
-
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.app
@@ -26,14 +25,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
-
 object ManifestKit {
 
     private val SCHEME_HOST = Regex("""^https?://[^/]+""")
     private val SCHEME_PREFIX = Regex("https?://")
     private val ATTR_RE = Regex("""([A-Za-z0-9-]+)=("([^"]*)"|[^,\s]*)""")
 
-    /** BCP-47 undetermined tag; never treated as a real language. */
     fun isUndeterminedLanguage(value: String?): Boolean = value?.trim()?.equals("und", true) == true
 
     private val MPD_SET_RE = Regex("""<AdaptationSet\b([^>]*)>(.*?)</AdaptationSet>""", RegexOption.DOT_MATCHES_ALL)
@@ -214,7 +211,6 @@ object ManifestKit {
                 body.contains("AudioChannelConfiguration", ignoreCase = true)
             if (!isAudio) continue
 
-            // Language tags are the strongest evidence. Repetitions can carry tags the set omits.
             val declared = LinkedHashSet<String>()
             fun addDeclared(attrs: Map<String, String>) {
                 for (key in listOf("lang", "xml:lang")) {
@@ -232,7 +228,6 @@ object ManifestKit {
                 continue
             }
 
-            // Without usable tags, only explicit human-readable names count.
             val readable = mutableListOf<String>()
             setAttrs["name"]?.let { readable += it }
             setAttrs["label"]?.let { readable += it }
@@ -299,11 +294,10 @@ object ManifestKit {
         } ?: 0
     }
 
-    /** First language explicitly declared by a rendition's tag or display name. */
     private fun declaredLanguageOf(rendition: MediaRendition): String? {
         val lang = rendition.language?.trim().orEmpty()
         if (lang.isNotBlank() && !isUndeterminedLanguage(lang)) {
-            // Language tags are BCP-47: the primary subtag is the language.
+
             LinkNaming.languageNames(lang.substringBefore('-').trim()).firstOrNull()?.let { return it }
         }
         return LinkNaming.languageNames(rendition.name).firstOrNull()
@@ -391,8 +385,3 @@ object ManifestKit {
         }
     }
 }
-
-/**
- * Finds subtitle tracks in provider payloads without knowing the provider.
- * Covers HLS master renditions and any nested JSON list whose entries carry a subtitle URL.
- */

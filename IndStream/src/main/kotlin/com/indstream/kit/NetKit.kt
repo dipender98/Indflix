@@ -66,7 +66,6 @@ internal fun extractBalancedJson(text: String, start: Int): String? {
     return null
 }
 
-/** Runs [body] over [items] in small chunks, returning the first non-null result. */
 internal suspend fun firstSuccessParallel(
     items: List<String>,
     limit: Int = 2,

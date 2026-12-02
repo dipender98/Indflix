@@ -9,7 +9,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 private fun manifestAudioTag(master: ManifestKit.MasterPlaylist?): String =
     master?.let { ManifestKit.audioLanguageLabel(it).orEmpty() }.orEmpty()
 
-/** Declared audio languages from either manifest format; blank when nothing is declared. */
 internal fun manifestAudioLabel(text: String?): String {
     if (text.isNullOrBlank()) return ""
     if (text.contains("<MPD", ignoreCase = true)) {

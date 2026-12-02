@@ -17,7 +17,6 @@ import com.indstream.RawStream
 import com.indstream.ServerSpec
 import com.indstream.TitleMatch
 import com.indstream.TmdbService
-// Shared anime (animeworld/hianime/tooniboy) parsing and resolution helpers.
 
 internal object AnimeKit {
 
@@ -603,8 +602,7 @@ internal object AnimeKit {
             val cfg = animeStreamConfig(s.url) ?: continue
             val src = cfg.optString("src").takeIf { it.isNotBlank() } ?: continue
             val dub = s.type.equals("dub", ignoreCase = true)
-            // "sub"/"dub" names the track kind, not a language: a dub may be any language.
-            // Keep the label unknown until a manifest/provider field declares it.
+
             out += withJsonSubtitles(listOf(RawStream(
                 serverId = spec.id, serverName = spec.name,
                 url = src, isM3u8 = src.contains(".m3u8", true),

@@ -1,6 +1,5 @@
 package com.indstream
 
-
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.app
@@ -26,7 +25,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
-
 object HttpKit {
 
     const val DEFAULT_TIMEOUT = 12L
@@ -36,7 +34,6 @@ object HttpKit {
     val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
     val commonHeaders = mapOf("User-Agent" to userAgent)
 
-    /** Runs [block], returning null on failure. Cancellation always propagates. */
     suspend fun <T> attempt(block: suspend () -> T): T? =
         try {
             block()
@@ -183,4 +180,3 @@ object HttpKit {
         ((read32(b, off).toLong() and 0xFFFFFFFFL) shl 32) or
             (read32(b, off + 4).toLong() and 0xFFFFFFFFL)
 }
-

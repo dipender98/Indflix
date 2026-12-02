@@ -31,7 +31,7 @@ import com.indstream.SubtitleKit
             val now = System.currentTimeMillis()
             map.compute(key) { _, e ->
                 val existing = e?.takeIf { now <= it.expiresAt }?.streams.orEmpty()
-                // GD mirror tokens are single-use: issuing a new link invalidates the old one.
+
                 val kept = if (streams.any { it.serverId.equals("gdmirror", true) }) {
                     existing.filterNot { it.serverId.equals("gdmirror", true) }
                 } else existing

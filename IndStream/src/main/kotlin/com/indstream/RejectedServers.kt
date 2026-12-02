@@ -1,16 +1,5 @@
 package com.indstream
 
-/**
- * Servers that were researched and intentionally NOT added to [ServerFarm].
- *
- * Working/live servers live in [ServerFarm.allServers] ([ServerRegistry.kt]).
- * Before proposing or adding a new server, check this list first: every entry
- * here was already evaluated and rejected for the recorded reason. Re-add only
- * with fresh live-probe evidence that the underlying issue is fixed.
- *
- * Single source of truth (machine/agent-readable): [RejectedServers.ids],
- * [RejectedServers.find], [RejectedServers.isRejected]. Do not maintain mirrors.
- */
 data class RejectedServer(
     val id: String,
     val name: String,
@@ -87,7 +76,6 @@ object RejectedServers {
         RejectedServer("111movies", "111Movies", "removed-dead", "Blocked; dropped from Multimovies.", removedIn = "v43"),
         RejectedServer("vidsync", "VidSync", "removed-dead", "Dropped as dead from Multimovies.", removedIn = "v44"),
 
-        // --- 2026 provider sweep (researched, not added) ---
         RejectedServer("vidsrc-cc", "Vidsrc.cc", "not-reachable", "HTTP 522 origin down.", "522", "2026-sweep"),
         RejectedServer("vidsrc-xyz", "Vidsrc.xyz", "not-reachable", "DNS failure.", "NXDOMAIN", "2026-sweep"),
         RejectedServer("vidsrc-in", "Vidsrc.in", "not-reachable", "DNS failure.", "NXDOMAIN", "2026-sweep"),

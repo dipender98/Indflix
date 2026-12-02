@@ -1,6 +1,5 @@
 package com.indstream
 
-
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.app
@@ -25,7 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-
 
 object SubtitleKit {
 
@@ -212,4 +210,3 @@ object SubtitleKit {
         return path.contains("/subtitle") || path.contains("/caption") || path.contains("/subs/")
     }
 }
-

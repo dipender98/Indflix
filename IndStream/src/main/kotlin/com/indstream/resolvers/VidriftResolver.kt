@@ -6,6 +6,9 @@ import com.indstream.RawStream
 import com.indstream.kit.catching
 import com.indstream.kit.extractBalancedJson
 import com.lagradost.cloudstream3.app
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 object VidriftResolver : ProviderResolver {
@@ -27,7 +30,6 @@ object VidriftResolver : ProviderResolver {
         val page = if (type == "movie") "$base/embed/movie/$tmdbId"
         else "$base/embed/tv/$tmdbId/$season/$episode"
 
-        // Requests are refused when a user agent is sent; clear it.
         val pageHeaders = mapOf("Accept" to "*/*", "User-Agent" to "")
         val html = withTimeoutOrNull(12_000L) {
             catching { app.get(page, timeout = 12, headers = pageHeaders).text }.getOrNull()
@@ -57,34 +59,41 @@ object VidriftResolver : ProviderResolver {
             )
         }
 
-        // Source API first: its streams may sit on an open CDN.
         if (token.isNotBlank()) {
             val sourcePath = if (type == "movie") "movie/$tmdbId" else "tv/$tmdbId/$season/$episode"
             val apiHeaders = mapOf("Accept" to "application/json", "User-Agent" to "")
-            for (provider in listOf("titan", "atlas", "lyra", "orion")) {
-                if (out.isNotEmpty()) break
-                val url = "$base/api/source/$sourcePath?token=${java.net.URLEncoder.encode(token, "UTF-8")}" +
-                    "&provider=$provider&parent=${java.net.URLEncoder.encode(parent, "UTF-8")}"
-                val resp = withTimeoutOrNull(12_000L) {
-                    catching { app.get(url, timeout = 12, headers = apiHeaders).text }.getOrNull()
-                }
-                val jo = resp?.let { catching { org.json.JSONObject(it) }.getOrNull() }
-                val streamsArr = jo?.optJSONArray("streams") ?: continue
-                for (i in 0 until streamsArr.length()) {
-                    val o = streamsArr.optJSONObject(i) ?: continue
-                    val u = o.optString("url").ifBlank { o.optString("proxyUrl") }
-                    val rungs = o.optJSONArray("rungs")
-                    var maxH = 0
-                    if (rungs != null) for (j in 0 until rungs.length()) {
-                        val r = rungs.optJSONObject(j) ?: continue
-                        maxH = maxOf(maxH, r.optInt("height"))
+            val providers = listOf("titan", "atlas", "lyra", "orion")
+
+            val perProvider = coroutineScope {
+                providers.map { provider ->
+                    async {
+                        val url = "$base/api/source/$sourcePath?token=${java.net.URLEncoder.encode(token, "UTF-8")}" +
+                            "&provider=$provider&parent=${java.net.URLEncoder.encode(parent, "UTF-8")}"
+                        val resp = withTimeoutOrNull(12_000L) {
+                            catching { app.get(url, timeout = 12, headers = apiHeaders).text }.getOrNull()
+                        }
+                        val jo = resp?.let { catching { org.json.JSONObject(it) }.getOrNull() }
+                        val streamsArr = jo?.optJSONArray("streams") ?: return@async emptyList<Triple<String, String, Int>>()
+                        (0 until streamsArr.length()).mapNotNull { i ->
+                            val o = streamsArr.optJSONObject(i) ?: return@mapNotNull null
+                            val u = o.optString("url").ifBlank { o.optString("proxyUrl") }
+                            val rungs = o.optJSONArray("rungs")
+                            var maxH = 0
+                            if (rungs != null) for (j in 0 until rungs.length()) {
+                                val r = rungs.optJSONObject(j) ?: continue
+                                maxH = maxOf(maxH, r.optInt("height"))
+                            }
+                            Triple(u, o.optString("name"), maxH)
+                        }
                     }
-                    add(u, o.optString("name"), maxH)
-                }
+                }.awaitAll()
+            }
+            for (triples in perProvider) {
+                if (out.isNotEmpty()) break
+                triples.forEach { (u, name, maxH) -> add(u, name, maxH) }
             }
         }
 
-        // Prefer external-CDN sources over refused host paths.
         if (out.isNotEmpty()) {
             val external = out.filter { !it.url.contains(".vidrift.net", true) }
             if (external.isNotEmpty()) {
@@ -95,14 +104,12 @@ object VidriftResolver : ProviderResolver {
             }
         }
 
-        // Fallback: streams baked into the page.
         if (out.isEmpty()) {
             for ((rel, label, height) in vidriftStreams(html)) {
                 add(rel, label, height)
             }
         }
 
-        // Last-resort single-stream fallback.
         if (out.isEmpty()) {
             val evion = meta?.optString("evionUrl").orEmpty()
             if (evion.isNotBlank() && evion.contains(".m3u8", true)) {

@@ -12,11 +12,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Dedicated coverage for the HDHub4u download-farm provider.
- * The provider searches via aria-label cards, year-gates posts, and resolves
- * rotator gateway archives (JS/meta redirects) to file hosts.
- */
 class HDHub4uTest {
 
     private val spec get() = ServerFarm.allServers.first { it.id == "hdhub4u" }

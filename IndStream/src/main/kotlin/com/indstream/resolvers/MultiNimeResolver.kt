@@ -16,11 +16,7 @@ import com.indstream.SubtitleKit
 import com.indstream.TitleMatch
 import com.indstream.TmdbService
 import com.indstream.WasmByteMixer
-/**
- * Exposes a stable JSON catalogue plus third-party embeds. The embeds hide playlists
- * behind two layers: the API token is AES encrypted, and the resulting HLS playlists
- * are XOR-obfuscated with a key stored in the player WASM module.
- */
+
 object MultiNimeResolver : ProviderResolver {
 
     override val id = "multinime"
@@ -30,7 +26,6 @@ object MultiNimeResolver : ProviderResolver {
     override val missMessage = "multinime returned no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
         resolveFor(ctx.tmdbId, ctx.type, ctx.season, ctx.episode, ctx.spec.name)
-
 
     private const val BASE = "https://multinime.site"
     private const val UA =

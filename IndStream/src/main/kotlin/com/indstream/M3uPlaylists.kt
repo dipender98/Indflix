@@ -10,7 +10,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Reads media entries from M3U playlists. */
 object M3uPlaylists {
 
     const val DEFAULT_SOURCE = "https://iptv-org.github.io/iptv/index.m3u"
@@ -27,7 +26,6 @@ object M3uPlaylists {
     private const val SEARCH_LIMIT = 20
     private const val RECENT_LIMIT = 64
 
-    /** One playable item. [duration] is negative for live entries. */
     data class Entry(
         val name: String,
         val url: String,
@@ -73,7 +71,6 @@ object M3uPlaylists {
             size > RECENT_LIMIT
     }
 
-    /** Keeps the item behind a stream link so the player can show its name and quality. */
     fun remember(entry: Entry) {
         synchronized(recent) { recent[entry.url] = entry }
     }
@@ -150,7 +147,7 @@ object M3uPlaylists {
 
     fun decode(url: String?): Entry? {
         val text = url?.trim().orEmpty()
-        // The scheme marker may arrive prefixed by the host URL; search it anywhere.
+
         val start = text.indexOf(SCHEME, ignoreCase = true)
         if (start < 0) return null
         val query = text.substring(start + SCHEME.length).removePrefix("?")
@@ -283,7 +280,6 @@ object M3uPlaylists {
     private fun sources(): List<String> =
         Settings.m3uSources().mapNotNull { normalizeSource(it) }.distinct().take(MAX_SOURCES)
 
-    /** The source that supplies the category rows. */
     fun primarySource(sources: List<String>): String? =
         sources.getOrNull(sources.indexOf(DEFAULT_SOURCE).takeIf { it >= 0 } ?: 0)
 

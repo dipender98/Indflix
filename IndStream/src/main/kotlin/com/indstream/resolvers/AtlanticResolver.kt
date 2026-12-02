@@ -9,6 +9,9 @@ import com.indstream.kit.catching
 import com.indstream.kit.hexToBytes
 import com.indstream.kit.passesQualityFloor
 import com.lagradost.cloudstream3.app
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 object AtlanticResolver : ProviderResolver {
@@ -102,47 +105,52 @@ object AtlanticResolver : ProviderResolver {
             )
         }
 
-        // These networks expose JSON with direct source URLs (hls) plus subtitle tracks.
-        // Try the whole provider list; first usable HLS source wins.
         val providers = listOf("vidbox", "q62", "amnesty", "shegu", "moscow", "mbox")
-        for (provider in providers) {
-            val base = if (type == "tv")
-                "https://stream.hls.lol/$provider?tmdbId=$tmdbId&type=tv&seasonId=$season&episodeId=$episode"
-            else
-                "https://stream.hls.lol/$provider?tmdbId=$tmdbId&type=movie"
-            val jsonText = withTimeoutOrNull(8_000L) {
-                catching { app.get(base, timeout = 8, headers = headers).text }.getOrNull()
-            } ?: continue
-            val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: continue
-            val sources = root.optJSONObject("sources")
-            var bestUrl: String? = null
-            if (sources != null) {
-                val names = sources.names() ?: continue
-                for (i in 0 until names.length()) {
-                    val o = sources.optJSONObject(names.optString(i)) ?: continue
-                    val u = o.optString("url").takeIf { it.startsWith("http") } ?: continue
-                    val t = o.optString("type")
-                    if (t == "hls") { bestUrl = u; break }
-                    if (bestUrl == null) bestUrl = u
+        val attempts = coroutineScope {
+            providers.map { provider ->
+                async {
+                    val base = if (type == "tv")
+                        "https://stream.hls.lol/$provider?tmdbId=$tmdbId&type=tv&seasonId=$season&episodeId=$episode"
+                    else
+                        "https://stream.hls.lol/$provider?tmdbId=$tmdbId&type=movie"
+                    val jsonText = withTimeoutOrNull(8_000L) {
+                        catching { app.get(base, timeout = 8, headers = headers).text }.getOrNull()
+                    } ?: return@async null
+                    val root = catching { org.json.JSONObject(jsonText) }.getOrNull() ?: return@async null
+                    val sources = root.optJSONObject("sources")
+                    var bestUrl: String? = null
+                    if (sources != null) {
+                        val names = sources.names() ?: return@async null
+                        for (i in 0 until names.length()) {
+                            val o = sources.optJSONObject(names.optString(i)) ?: continue
+                            val u = o.optString("url").takeIf { it.startsWith("http") } ?: continue
+                            val t = o.optString("type")
+                            if (t == "hls") { bestUrl = u; break }
+                            if (bestUrl == null) bestUrl = u
+                        }
+                    }
+                    val url = bestUrl ?: root.optString("url").takeIf { it.startsWith("http") }
+                        ?: return@async null
+                    val subs = mutableListOf<SubtitleKit.Track>()
+                    root.optJSONArray("subtitles")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val f = o.optString("file").takeIf { it.startsWith("http") } ?: continue
+                            subs += SubtitleKit.Track(o.optString("label").ifBlank { o.optString("language") }, f)
+                        }
+                    }
+                    url to subs
                 }
-            }
-            val url = bestUrl ?: root.optString("url").takeIf { it.startsWith("http") }
-            if (url == null) continue
-            val subs = mutableListOf<SubtitleKit.Track>()
-            root.optJSONArray("subtitles")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val f = o.optString("file").takeIf { it.startsWith("http") } ?: continue
-                    subs += SubtitleKit.Track(o.optString("label").ifBlank { o.optString("language") }, f)
-                }
-            }
-            val stream = masterStream(url, provider)
+            }.awaitAll()
+        }
+        for ((provider, result) in providers.zip(attempts)) {
+            if (result == null) continue
+            val stream = masterStream(result.first, provider)
             if (stream != null) {
-                return listOf(stream.copy(subtitles = subs))
+                return listOf(stream.copy(subtitles = result.second))
             }
         }
 
-        // Legacy primary/fetchback for older deployments.
         val primaryJson = withTimeoutOrNull(8_000L) {
             catching { app.get(embedUrl, timeout = 8, headers = headers).text }.getOrNull()
         }
