@@ -101,7 +101,8 @@ object BollyflixResolver : ProviderResolver {
                 if (pending.isEmpty()) return@repeat
             }
             if (expanded.isEmpty()) continue
-            val language = LinkNaming.languageLabel(label).ifBlank { GatewayKit.releaseLanguageOf(label) }
+            val language = GatewayKit.releaseLanguageOf(label)
+                .ifBlank { LinkNaming.languageLabel(label, includeCodes = false) }
             val size = GatewayKit.normalizeSizeToken(label)
             out += GatewayKit.hostStreams(spec, expanded.map { it.key to it.value }, label, postUrl, language, size)
                 .filter { it.qualityHint <= 0 || it.qualityHint >= 720 }

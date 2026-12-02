@@ -87,9 +87,6 @@ object SubtilesProvider {
         return groups
     }
 
-    internal fun stillMissing(wanted: Set<String>, tracks: List<SubTrack>): Set<String> =
-        wanted - tracks.map { it.lang }.toSet()
-
     internal fun subSenseLanguages(names: Set<String>): Set<String> {
         val mapped = names.mapNotNull { name ->
             if (name.length == 2) name.lowercase() else SENSE_ISO3[name]
@@ -163,21 +160,6 @@ object SubtilesProvider {
             out.add(SubTrack(canon, url, LinkNaming.subtitleMenuName(canon, raw)))
         }
         return out
-    }
-
-    internal fun mergeGroups(groups: List<List<SubTrack>>): List<SubTrack> {
-        val out = LinkedHashMap<String, SubTrack>()
-        for (group in groups) for (t in group) {
-            if (out.values.none { it.url == t.url }) out[t.lang + t.url] = t
-        }
-        val perLang = HashMap<String, Int>()
-        val capped = mutableListOf<SubTrack>()
-        for (t in out.values) {
-            if ((perLang[t.lang] ?: 0) >= SENSE_MAX_PER_LANG) continue
-            perLang[t.lang] = (perLang[t.lang] ?: 0) + 1
-            capped.add(t)
-        }
-        return capped
     }
 
     suspend fun fetchAndDeliver(

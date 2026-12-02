@@ -32,9 +32,6 @@ object Base64Kit {
     private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     private val WHITESPACE = Regex("""\s+""")
 
-    fun fromCustom(input: String): String =
-        input.replace("-_.", "/").replace("@", "+")
-
     fun decode(input: String): ByteArray {
         val clean = input.trim().replace(WHITESPACE, "").trimEnd('=')
         val out = ByteArray((clean.length * 6) / 8)

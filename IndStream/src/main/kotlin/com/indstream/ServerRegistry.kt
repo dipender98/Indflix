@@ -15,7 +15,6 @@ data class ServerSpec(
     val recordHealth: Boolean = true,
     val movieUrl: String,
     val tvUrl: String,
-    val probeUrl: String? = null,
     val isJsonApi: Boolean = false,
     val referer: String? = null,
     val hasSubtitles: Boolean = false,
@@ -309,12 +308,6 @@ object ServerFarm {
 
     fun buildMovieUrl(spec: ServerSpec, id: String): String =
         spec.movieUrl.replace("{id}", id)
-
-    fun buildProbeUrl(spec: ServerSpec, id: String, title: String, year: String): String =
-        (spec.probeUrl ?: spec.movieUrl)
-            .replace("{id}", id)
-            .replace("{title}", java.net.URLEncoder.encode(title, "UTF-8"))
-            .replace("{year}", year)
 
     fun buildTvUrl(spec: ServerSpec, id: String, season: Int, episode: Int): String =
         spec.tvUrl

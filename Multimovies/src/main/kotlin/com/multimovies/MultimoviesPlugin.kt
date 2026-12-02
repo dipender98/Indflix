@@ -259,7 +259,12 @@ class MultimoviesProvider : MainAPI() {
     }
     private val searchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val imdbUrlCache = ConcurrentHashMap<String, String>()
-    private val mmDocCache = ConcurrentHashMap<String, Document>()
+    private val mmDocCache: MutableMap<String, Document> = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<String, Document>(MM_DOC_CACHE_MAX_SIZE, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Document>?): Boolean =
+                size > MM_DOC_CACHE_MAX_SIZE
+        },
+    )
     private val tmdbSearchCache = ConcurrentHashMap<String, Pair<String, String?>>()
     @Volatile private var dooplayNonce: String? = null
     @Volatile private var dooplayNonceAt = 0L
@@ -337,10 +342,12 @@ class MultimoviesProvider : MainAPI() {
 
         const val LIVE_FILL_MS = 90_000L
 
+        const val FIRST_LINK_GRACE_MS = 5_000L
+
         const val FAST_START_MAX_MS = 45_000L
 
-        fun passesQualityFloor(isAdaptive: Boolean, height: Int): Boolean =
-            isAdaptive || height <= 0 || height >= 720
+        fun passesQualityFloor(height: Int): Boolean =
+            height <= 0 || height >= 720
 
         private const val MM_DOC_CACHE_MAX_SIZE = 24
     }
@@ -363,11 +370,6 @@ class MultimoviesProvider : MainAPI() {
         return liveHost + url.substring(m.range.last + 1)
     }
 
-    private fun isV2DetailUrl(url: String?): Boolean {
-        if (url.isNullOrBlank() || !isMultimoviesUrl(url)) return false
-        return url.contains("/movie/") || url.contains("/series/") || url.contains("/watch/")
-    }
-
     private suspend fun <T> withDomainRetry(
         retryIf: (T) -> Boolean,
         block: suspend () -> T,
@@ -378,6 +380,7 @@ class MultimoviesProvider : MainAPI() {
             mainUrl = MultimoviesDomainResolver.resolve(forceRefresh = true)
             return block()
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             mainUrl = MultimoviesDomainResolver.resolve(forceRefresh = true)
             return block()
         }
@@ -435,9 +438,6 @@ class MultimoviesProvider : MainAPI() {
     internal suspend fun cachedDocOrFetch(url: String): Document? {
         mmDocCache[url]?.let { return it }
         val doc = runCatching { solveDocument(url) }.getOrNull() ?: return null
-        if (mmDocCache.size >= MM_DOC_CACHE_MAX_SIZE) {
-            mmDocCache.keys.firstOrNull()?.let { mmDocCache.remove(it) }
-        }
         mmDocCache[url] = doc
         return doc
     }
@@ -1308,7 +1308,9 @@ class MultimoviesProvider : MainAPI() {
                 val farm = liveFarms[data]
                 if (farm != null && farm.isActive) {
                     val pushed = HashSet<String>().apply { usable.forEach { add(it.url) } }
-                    val extra = tailLiveFarm(data, farm, pushed, callback)
+                    val extra = withTimeoutOrNull(3_000L) {
+                        tailLiveFarm(data, farm, pushed, callback)
+                    } ?: 0
                     android.util.Log.i("Multimovies", "loadLinks: replay ${cached.size} + live tail " +
                         "$extra links (first-tap farm still resolving)")
                 }
@@ -1318,7 +1320,7 @@ class MultimoviesProvider : MainAPI() {
 
         liveFarms[data]?.takeIf { it.isActive }?.let { farm ->
             val pushed = HashSet<String>()
-            val extra = tailLiveFarm(data, farm, pushed, callback)
+            val extra = withTimeoutOrNull(12_000L) { tailLiveFarm(data, farm, pushed, callback) } ?: 0
             if (extra > 0) {
                 android.util.Log.i("Multimovies", "loadLinks: joined in-flight farm -> $extra live links")
                 return@withDomainRetry true
@@ -1393,15 +1395,22 @@ class MultimoviesProvider : MainAPI() {
         val allPullsDone = CompletableDeferred<Unit>()
         if (globalSources.isEmpty() && embeds.isEmpty()) allPullsDone.complete(Unit)
 
+        val active = java.util.concurrent.atomic.AtomicBoolean(true)
+        val loadScope = CoroutineScope(
+            searchScope.coroutineContext + SupervisorJob(searchScope.coroutineContext[kotlinx.coroutines.Job]),
+        )
+        loadScope.coroutineContext[kotlinx.coroutines.Job]
+            ?.invokeOnCompletion { allPullsDone.complete(Unit) }
+
         val farm = searchScope.async { allPullsDone.await() }
         liveFarms[data] = farm
         farm.invokeOnCompletion { if (liveFarms[data] === farm) liveFarms.remove(data) }
 
         globalSources.forEach { g ->
-            searchScope.launch {
+            loadScope.launch {
                 try {
                     pullSource(g, labelCounter, data, emitted, emittedUrls, found, noopSubtitle, callback,
-                        firstLink = firstLink, cacheKey = data)
+                        firstLink = firstLink, cacheKey = data, isActive = active::get)
                 } finally {
                     if (remainingPulls.decrementAndGet() <= 0) allPullsDone.complete(Unit)
                 }
@@ -1409,7 +1418,7 @@ class MultimoviesProvider : MainAPI() {
         }
 
         embeds.forEach { e ->
-            searchScope.launch {
+            loadScope.launch {
                 try {
                     val finalUrl = if (e.unwrapped) e.url
                     else MultiSourcePuller.unwrapEmbed(e.url, referer = data, headers = commonHeaders)
@@ -1425,7 +1434,7 @@ class MultimoviesProvider : MainAPI() {
                         episode = meta?.episode,
                     )
                     pullSource(src, labelCounter, data, emitted, emittedUrls, found, noopSubtitle, callback,
-                        firstLink = firstLink, cacheKey = data)
+                        firstLink = firstLink, cacheKey = data, isActive = active::get)
                 } finally {
                     if (remainingPulls.decrementAndGet() <= 0) allPullsDone.complete(Unit)
                 }
@@ -1441,12 +1450,17 @@ class MultimoviesProvider : MainAPI() {
             val bg = FastStartCache.get(data)?.filterNot { MultiSourcePuller.knownImageHls(it.url) }
             if (!bg.isNullOrEmpty()) {
                 bg.forEach { runCatching { callback(it) } }
+                active.set(false)
                 return@withDomainRetry true
             }
+            active.set(false)
+            loadScope.cancel()
             return@withDomainRetry false
         }
 
-        withTimeoutOrNull(LIVE_FILL_MS) { allPullsDone.await() }
+        // Give the remaining pulls a short grace window so the first tap still fills a
+        // useful list; never hold the caller for the full farm lifetime.
+        withTimeoutOrNull(FIRST_LINK_GRACE_MS) { allPullsDone.await() }
 
         val metaFinal = meta
         if (metaFinal != null) {
@@ -1461,6 +1475,7 @@ class MultimoviesProvider : MainAPI() {
 
         android.util.Log.i("Multimovies", "loadLinks: ${emitted.size} links pushed live in " +
             "${System.currentTimeMillis() - loadStartMs}ms (arrival order, no ranking)")
+        active.set(false)
         return@withDomainRetry true
     }
 
@@ -1476,6 +1491,7 @@ class MultimoviesProvider : MainAPI() {
         firstLink: CompletableDeferred<Unit>? = null,
         cacheKey: String? = null,
         cacheOnly: Boolean = false,
+        isActive: () -> Boolean = { true },
     ): List<ExtractorLink> {
         suspend fun disambiguate(l: ExtractorLink): ExtractorLink {
             val label = l.source
@@ -1495,13 +1511,9 @@ class MultimoviesProvider : MainAPI() {
         }
 
         fun passesFloor(l: ExtractorLink): Boolean =
-            MultimoviesProvider.passesQualityFloor(
-                l.type == ExtractorLinkType.M3U8 || l.type == ExtractorLinkType.DASH,
-                l.quality,
-            )
+            MultimoviesProvider.passesQualityFloor(l.quality)
 
         suspend fun emitOne(l: ExtractorLink, fast: Boolean = false) {
-            if (!passesFloor(l)) return
             if (MultiSourcePuller.knownImageHls(l.url)) return
             if (!emittedUrls.add(l.url ?: return)) return
             val dis = disambiguate(MultiSourcePuller.enrichLabel(
@@ -1509,12 +1521,16 @@ class MultimoviesProvider : MainAPI() {
                 probeBudgetMs = if (fast) MultiSourcePuller.FAST_PROBE_BUDGET_MS
                 else MultiSourcePuller.LABEL_PROBE_BUDGET_MS,
             ))
+            // Check after probing: the manifest often reveals a height the label did not carry.
+            if (!passesFloor(dis)) return
             val key = "${hostOf(dis.url ?: "")}|${dis.quality}|${MultiSourcePuller.bracketTag(dis)}"
             if (!emitted.add(key)) return
             found.add(dis)
             if (cacheKey != null) FastStartCache.put(cacheKey, listOf(dis))
             firstLink?.complete(Unit)
             if (cacheOnly) return
+            // A load that has already returned must not deliver links into a dead session.
+            if (!isActive()) return
             runCatching { callback(dis) }
         }
 
@@ -1883,7 +1899,12 @@ object MultiSourcePuller {
     internal const val LABEL_PROBE_BUDGET_MS = 2500L
     internal const val FAST_PROBE_BUDGET_MS = 1000L
 
-    private val labelProbeCache = java.util.concurrent.ConcurrentHashMap<String, MasterFacts?>()
+    private val labelProbeCache = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<String, MasterFacts>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MasterFacts>?): Boolean =
+                size > 128
+        },
+    )
 
     internal suspend fun probeLabelFacts(l: ExtractorLink, budgetMs: Long = LABEL_PROBE_BUDGET_MS): MasterFacts? {
         val url = l.url ?: return null
@@ -1914,11 +1935,13 @@ object MultiSourcePuller {
             ?: l.quality.takeIf { it > 0 }
             ?: resolutionFromUrl(l.url).takeIf { it > 0 }
             ?: 0
+        val declaredTags = facts?.audio
+            ?.mapNotNull { languageTagOf(it.language, it.name) }
+            ?.distinct()
+            .orEmpty()
         val langTag: String? = when {
-            facts != null && facts.audio.mapNotNull { languageTagOf(it.language, it.name) }.distinct().size > 1 -> "Multi"
-            facts != null && facts.audio.isNotEmpty() ->
-                (facts.audio.firstOrNull { it.isDefault } ?: facts.audio.singleOrNull())
-                    ?.let { languageTagOf(it.language, it.name) }
+            declaredTags.size > 3 -> "Multi"
+            declaredTags.isNotEmpty() -> declaredTags.joinToString(", ")
             declaredHindi(l.source, l.url) -> "Hindi"
             else -> null
         }
@@ -1930,7 +1953,7 @@ object MultiSourcePuller {
         if (langTag != null && !base.contains(langTag, ignoreCase = true)) {
             base = "$base ($langTag)"
         }
-        if (base == (l.source ?: l.name)) return l
+        if (base == (l.source ?: l.name) && height == l.quality) return l
         return newExtractorLink(
             source = base, name = base, url = l.url,
             type = l.type,
@@ -2571,9 +2594,11 @@ object FastStartCache {
 
     fun put(key: String, links: List<ExtractorLink>) {
         if (links.isEmpty()) return
-        val existing = get(key).orEmpty()
-        val merged = (existing + links).distinctBy { it.url }
-        map[key] = Entry(merged, System.currentTimeMillis() + TTL_MS)
+        val now = System.currentTimeMillis()
+        map.compute(key) { _, old ->
+            val existing = old?.takeIf { now <= it.expiresAt }?.links.orEmpty()
+            Entry((existing + links).distinctBy { it.url }, now + TTL_MS)
+        }
     }
 }
 

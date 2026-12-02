@@ -89,7 +89,7 @@ class VegamoviesProvider : MainAPI() {
 
         const val LANDING_PROBE = "/?re=vg&t=2"
 
-        const val LIVE_FILL_MS = 180_000L
+        const val LIVE_FILL_MS = 30_000L
 
         const val SEARCH_MAX_RESULTS = 10
 
@@ -109,10 +109,6 @@ class VegamoviesProvider : MainAPI() {
 
         val DOWNLOAD_HEADING = Regex(
             """(?i)(\d{3,4}p\b|4K|WEB[\s-]?DL|WEBRip|Blu\s?Ray|BD-?Rip|HD-?Rip|DVDRip|x26[45]|HEVC|AVC\b|\d+(?:\.\d+)?\s?(?:GB|MB)(?:/|\b)|/ZiP|/ZIP|\bZIP\b|Batch|Season\s*\d|\bPack\b|Complete|DUAL\s*[- ]?AUDIO|HINDI|TAMIL|TELUGU|\bEP(?:\.|ISODE)?\s*\d|S\d{1,2}[\s._-]?E\d{1,3})""",
-        )
-
-        val NOISE_HEADING = Regex(
-            """(?i)(leave a comment|search movies|recent updates|related|screenshot|official portal|vegamovies 20|comment )""",
         )
     }
 
@@ -659,7 +655,6 @@ class VegamoviesProvider : MainAPI() {
         val pagePlot = plot?.takeIf { it.length >= 40 }
         resp.plot = pagePlot ?: meta?.overview
         val genres = LinkedHashSet<String>()
-        language?.takeIf { it.isNotBlank() }?.let { genres.add(it.trim()) }
         meta?.genres?.forEach { genres.add(it) }
         if (genres.isNotEmpty()) resp.tags = genres.toList()
         (imdbRating ?: meta?.rating)?.let { resp.addScore(it.toString(), 10) }
@@ -738,18 +733,19 @@ class VegamoviesProvider : MainAPI() {
                 }
             }
             val seasonLevel = seasonGroups.filter { it.first.episode == null }
-            if (!hasExplicit && maxEps <= 1) {
-                seasonLevel.forEach { (g, concrete) ->
-                    if (concrete.isEmpty()) return@forEach
-                    val payload = LinkPayload(
-                        url,
-                        concrete.map { it.copy(heading = g.heading, season = season) },
-                        imdbId,
-                    ).toJson()
-                    episodes += newEpisode(payload) {
-                        this.season = season
-                        this.name = g.heading.ifBlank { "Season $season" }
-                    }
+            seasonLevel.forEach { (g, concrete) ->
+                if (concrete.isEmpty()) return@forEach
+                val singleFileSeason = !hasExplicit && maxEps <= 1
+                // Non-pack multi-episode families are already expanded into episode entries above.
+                if (!g.pack && !singleFileSeason) return@forEach
+                val payload = LinkPayload(
+                    url,
+                    concrete.map { it.copy(heading = g.heading, season = season) },
+                    imdbId,
+                ).toJson()
+                episodes += newEpisode(payload) {
+                    this.season = season
+                    this.name = g.heading.ifBlank { "Season $season" }
                 }
             }
         }
@@ -774,42 +770,49 @@ class VegamoviesProvider : MainAPI() {
         val payload = LinkPayload.fromJson(data) ?: return false
         if (payload.links.isEmpty()) return false
         val referer = payload.pageUrl.ifBlank { mainUrl }
-        var emitted = false
+        val emitted = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        val waves = payload.links
-            .groupBy {
-                when (it.kind) {
-                    Servers.VCLOUD -> 0
-                    Servers.GDRIVE -> 1
-                    Servers.ZIP -> 3
-                    else -> 2
-                }
-            }.toSortedMap().values
-            .map { wave -> wave.sortedByDescending { LinkNaming.qualityInt(it.heading) } }
+        // Best candidates first, but all waves run concurrently so a slow host cannot
+        // starve the others before the timeout expires.
+        val ordered = payload.links.sortedWith(
+            compareBy(
+                {
+                    when (it.kind) {
+                        Servers.VCLOUD -> 0
+                        Servers.GDRIVE -> 1
+                        Servers.ZIP -> 3
+                        else -> 2
+                    }
+                },
+                { -LinkNaming.qualityInt(it.heading) },
+            ),
+        )
 
         withTimeoutOrNull(LIVE_FILL_MS) {
             coroutineScope {
                 val sem = Semaphore(12)
-                waves.forEach { wave ->
-                    wave.map { pl ->
-                        async {
-                            sem.acquire()
-                            val links = try {
-                                runCatching { buildLinks(pl, referer) }.getOrElse {
-                                    delay(800)
-                                    runCatching { buildLinks(pl, referer) }.getOrDefault(emptyList())
-                                }
-                            } finally { sem.release() }
-                            links.forEach {
-                                emitted = true
-                                callback(it)
+                ordered.map { pl ->
+                    async {
+                        sem.acquire()
+                        val links = try {
+                            runCatching { buildLinks(pl, referer) }.getOrElse {
+                                delay(800)
+                                runCatching { buildLinks(pl, referer) }.getOrDefault(emptyList())
                             }
+                        } finally {
+                            sem.release()
                         }
-                    }.awaitAll()
-                }
+                        links.forEach {
+                            // Rule: never offer a stream whose height is known to be under 720p.
+                            if (it.quality in 1..719) return@forEach
+                            emitted.set(true)
+                            callback(it)
+                        }
+                    }
+                }.awaitAll()
             }
         }
-        return emitted
+        return emitted.get()
     }
 
     private suspend fun buildLinks(pl: PayloadLink, referer: String): List<ExtractorLink> {
@@ -868,13 +871,18 @@ class VegamoviesProvider : MainAPI() {
         url: String, kind: String, pl: PayloadLink, browserOnly: Boolean, serverTag: String = "",
     ): ExtractorLink {
         val raw = RawLink(url, kind, pl.heading, browserOnly, pl.season, pl.episode, serverTag)
+        // Derive the host from the concrete fastdl URL instead of hardcoding one TLD.
+        val fastdlReferer = if (kind == Servers.GDRIVE && !browserOnly) {
+            Regex("""^https?://fastdl\.[^/]+""", RegexOption.IGNORE_CASE).find(url)?.value?.plus("/")
+                ?: "https://fastdl.zip/"
+        } else null
         return ExtractorLink(
-            source = "Vegamovies",
+            source = Servers.labelFor(kind),
             name = LinkNaming.displayName(raw),
             url = url,
-            referer = if (kind == Servers.GDRIVE && !browserOnly) "https://fastdl.zip/" else pl.pageReferer(),
+            referer = fastdlReferer ?: pl.pageReferer(),
             quality = if (browserOnly) 0 else LinkNaming.qualityInt(pl.heading),
-            headers = commonHeaders + mapOf("Referer" to (if (kind == Servers.GDRIVE && !browserOnly) "https://fastdl.zip/" else "$mainUrl/")),
+            headers = commonHeaders + mapOf("Referer" to (fastdlReferer ?: "$mainUrl/")),
             extractorData = null,
             type = ExtractorLinkType.VIDEO,
             audioTracks = emptyList(),

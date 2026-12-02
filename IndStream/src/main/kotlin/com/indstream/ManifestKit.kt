@@ -146,13 +146,11 @@ object ManifestKit {
         val out = LinkedHashMap<String, String>()
         ATTR_RE.findAll(raw).forEach { m ->
             val key = m.groupValues[1]
-            val value = m.groupValues[3].ifEmpty { m.groupValues[2] }
-            out[key] = value
+            val quoted = m.groupValues[2].startsWith("\"")
+            out[key] = if (quoted) m.groupValues[3] else m.groupValues[2]
         }
         return out
     }
-
-    fun isMaster(text: String?): Boolean = text != null && text.contains("#EXT-X-STREAM-INF")
 
     data class Representation(
         val id: String,
@@ -256,14 +254,6 @@ object ManifestKit {
         return out
     }
 
-    fun urlKey(url: String): String {
-        return url
-            .lowercase()
-            .replace(SCHEME_PREFIX, "")
-            .substringBefore("?")
-            .trimEnd('/')
-    }
-
     fun bestHeight(variants: List<Variant>): Int =
         variants.maxOfOrNull { normalizeHeight(it.width, it.height) } ?: 0
 
@@ -322,13 +312,6 @@ object ManifestKit {
     fun isHindi(rendition: MediaRendition): Boolean = declaredLanguageOf(rendition) == "Hindi"
 
     fun isEnglish(rendition: MediaRendition): Boolean = declaredLanguageOf(rendition) == "English"
-
-    fun hasHindiEnglishAudio(master: MasterPlaylist): Boolean {
-        if (master.audio.isEmpty()) return false
-        val hasHindi = master.audio.any { isHindi(it) }
-        val hasEnglish = master.audio.any { isEnglish(it) }
-        return hasHindi && hasEnglish
-    }
 
     private val ORIGINAL_TOKEN = Regex("""\b(?:original|orig|org)\b""", RegexOption.IGNORE_CASE)
 

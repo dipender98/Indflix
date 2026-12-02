@@ -7,10 +7,7 @@ import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.withTimeoutOrNull
 
 private fun manifestAudioTag(master: ManifestKit.MasterPlaylist?): String =
-    master?.let {
-        ManifestKit.audioLanguageLabel(it).orEmpty()
-            .ifBlank { if (it.isMultiAudio) "Multi" else "" }
-    }.orEmpty()
+    master?.let { ManifestKit.audioLanguageLabel(it).orEmpty() }.orEmpty()
 
 /** Declared audio languages from either manifest format; blank when nothing is declared. */
 internal fun manifestAudioLabel(text: String?): String {
@@ -21,7 +18,7 @@ internal fun manifestAudioLabel(text: String?): String {
     return manifestAudioTag(ManifestKit.parseMaster(text, ""))
 }
 
-fun passesQualityFloor(isAdaptive: Boolean, height: Int): Boolean {
+fun passesQualityFloor(height: Int): Boolean {
     if (height <= 0) return true
     return height >= 720
 }
@@ -31,8 +28,10 @@ fun passesQualityFloor(isAdaptive: Boolean, height: Int): Boolean {
 internal suspend fun probeAudioHeight(url: String, referer: String?): Pair<String, Int> {
     val isAdaptive = url.contains(".m3u8", ignoreCase = true) || url.contains(".mpd", ignoreCase = true)
     if (!isAdaptive) return "" to 0
+    val headers = referer?.takeIf { it.isNotBlank() }
+        ?.let { mapOf("Referer" to it) }.orEmpty()
     val text = withTimeoutOrNull(3000L) {
-        catching { app.get(url, timeout = 3, headers = mapOf("Referer" to (referer ?: ""))).text }.getOrNull()
+        catching { app.get(url, timeout = 3, headers = headers).text }.getOrNull()
     } ?: return "" to 0
     val height = ManifestKit.bestHeightOf(text, url)
     val master = ManifestKit.parseMaster(text, url)

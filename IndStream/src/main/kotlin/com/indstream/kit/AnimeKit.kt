@@ -603,13 +603,14 @@ internal object AnimeKit {
             val cfg = animeStreamConfig(s.url) ?: continue
             val src = cfg.optString("src").takeIf { it.isNotBlank() } ?: continue
             val dub = s.type.equals("dub", ignoreCase = true)
-            val label = if (dub) "English" else "Japanese"
+            // "sub"/"dub" names the track kind, not a language: a dub may be any language.
+            // Keep the label unknown until a manifest/provider field declares it.
             out += withJsonSubtitles(listOf(RawStream(
-                serverId = spec.id, serverName = "${spec.name} $label",
+                serverId = spec.id, serverName = spec.name,
                 url = src, isM3u8 = src.contains(".m3u8", true),
                 referer = ANIME_EMBED_REFERER,
                 audioPriority = if (dub) 1 else 2,
-                audioLabel = label,
+                audioLabel = "",
                 extraHeaders = mapOf(
                     "Referer" to ANIME_EMBED_REFERER,
                     "User-Agent" to HttpKit.userAgent,

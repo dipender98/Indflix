@@ -301,15 +301,6 @@ object LinkNaming {
         return if (label == "Multi" || languageNames(raw).size > 1) "Multi" else label
     }
 
-    fun languageTagFor(raw: String?, originalLang: String? = null): String {
-        val s = raw?.trim()?.lowercase().orEmpty()
-        if (s.isEmpty()) return "Unknown"
-        if (s == "original" || s == "orig" || s == "org") {
-            return originalLang?.let { languageTag(it) } ?: "Original"
-        }
-        return languageTag(s)
-    }
-
     fun languageFlag(tag: String?): String {
         if (tag.isNullOrBlank()) return ""
         return FLAG_BY_LANGUAGE[tag]
@@ -444,7 +435,7 @@ object LinkNaming {
             "4K" -> 2160
             "2K" -> 1440
             "HD" -> 0
-            else -> label.removeSuffix("p").toIntOrNull() ?: 0
+            else -> label.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
         }
     }
 
@@ -609,7 +600,7 @@ object LinkNaming {
         val mbps = if (m.groupValues[2].lowercase().startsWith("mb")) v else v / 1000.0
         val rounded = Math.round(mbps * 10.0) / 10.0
         val num = if (rounded % 1.0 == 0.0) rounded.toLong().toString()
-        else String.format("%.1f", rounded)
+        else String.format(java.util.Locale.US, "%.1f", rounded)
         return num + "~Mbps"
     }
 
@@ -639,7 +630,6 @@ object LinkNaming {
         val s = raw?.trim().orEmpty()
         if (s.isBlank()) return "Subtitle"
         languageNames(s).firstOrNull()?.let { return it }
-        if (s.equals("dubbed", true)) return "Hindi"
         return s
     }
 

@@ -150,20 +150,6 @@ object AiService {
     private fun modelsEndpoint(provider: Provider, base: String, key: String): String =
         if (provider == Provider.GEMINI) "$base/models?key=$key" else "$base/models"
 
-    internal fun parseModels(body: String, gemini: Boolean): List<String> = try {
-        val root = JSONObject(body)
-        val arr = root.optJSONArray("data") ?: root.optJSONArray("models") ?: return emptyList()
-        (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val raw = o.optString("id").takeIf { it.isNotBlank() }
-                ?: o.optString("name").takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
-            if (gemini) raw.removePrefix("models/") else raw
-        }.distinct()
-    } catch (e: Exception) {
-        emptyList()
-    }
-
     fun baseUrl(provider: Provider): String {
         val custom = Settings.aiBaseUrl(provider.id).trim().trimEnd('/')
         if (custom.isNotBlank()) return custom

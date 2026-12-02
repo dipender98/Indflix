@@ -12,7 +12,7 @@ import com.indstream.kit.passesQualityFloor
 import com.indstream.resolvers.ResolverRegistry
 import com.indstream.resolvers.ResolveContext
 import com.indstream.resolvers.ResolveSupport
-import com.indstream.resolvers.StremioNuvioAddons
+import com.indstream.resolvers.AddonResolver
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.network.CloudflareKiller
@@ -36,7 +36,6 @@ object StreamEngine {
     private const val STREAMING_WORKERS = 4
     private const val DOWNLOAD_WORKERS = 4
     private const val ANIME_WORKERS = 2
-    private const val ANIMATION_GENRE_ID = 16
     private const val SUBTITLE_PROBE_CONCURRENCY = 6
     private const val SUBTITLE_PROBE_TIMEOUT_MS = 2_500L
 
@@ -52,7 +51,7 @@ object StreamEngine {
         val enabled = ServerFarm.allServers.filter { Settings.serverEnabled(it.id) }
         val healthy = enabled.filter { HealthMonitor.isHealthy(it.id) }
         Log.d("IndStream", "healthy: ${healthy.size}/$enabled enabled")
-        val addon = listOfNotNull(StremioNuvioAddons.serverSpec())
+        val addon = listOfNotNull(AddonResolver.serverSpec())
         val candidates = if (healthy.isEmpty()) {
             val now = System.currentTimeMillis()
             val last = lastFarmProbeAt.get()
@@ -390,7 +389,7 @@ object StreamEngine {
 
         ordered.forEach { r ->
             val raw = r.raw
-            if (!passesQualityFloor(raw.isM3u8, r.fullHeight)) {
+            if (!passesQualityFloor(r.fullHeight)) {
                 floorDroppedByServer.merge(raw.serverId, 1, Int::plus)
                 return@forEach
             }
@@ -673,17 +672,7 @@ object StreamEngine {
 
 
 
-    private suspend fun isAnimationTitle(tmdbId: Int, type: String): Boolean {
-        val meta = try {
-            TmdbService.fetchMeta(tmdbId, type)
-        } catch (c: kotlinx.coroutines.CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            null
-        }
-        val genres = meta?.genreIds
-        return genres?.contains(ANIMATION_GENRE_ID) == true
-    }
+
 
 
 

@@ -782,8 +782,8 @@ class IndStreamProvider : MainAPI() {
     private fun prewarm(tmdbId: Int, imdbId: String?, type: String) {
         val key = if (tmdbId > 0) FastStartCache.key(tmdbId, type, -1, -1)
         else "imdb:${imdbId ?: "none"}|$type|-1|-1"
-        if (!prewarmed.add(key)) return
         if (FastStartCache.get(key) != null) return
+        if (!prewarmed.add(key)) return
         val job = fastStartScope.launch {
             try {
                 StreamEngine.resolveRealtime(tmdbId, type, -1, -1, imdbId, imdbIdProvider = { imdbId }) { _, streams ->
@@ -813,7 +813,10 @@ class IndStreamProvider : MainAPI() {
             }
         }
         warmFarms[key] = job
-        job.invokeOnCompletion { warmFarms.remove(key, job) }
+        job.invokeOnCompletion {
+            warmFarms.remove(key, job)
+            prewarmed.remove(key)
+        }
     }
 
     private class SubtitleSink(private val callback: (SubtitleFile) -> Unit) {

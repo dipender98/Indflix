@@ -176,10 +176,8 @@ private fun str(obj: JSONObject, key: String): String? {
 object TmdbService {
 
     private const val TMDB_API_KEY = "e6333b32409e02a4a6eba6fb7ff866bb"
-    private const val SIMKL_CLIENT_ID = ""
     private const val SEARCH_INFLIGHT_WAIT_MS = 8_000L
     private const val TMDB_API = "https://api.themoviedb.org/3"
-    private const val SIMKL_API = "https://api.simkl.com"
     private const val IMG_BASE = "https://image.tmdb.org/t/p/w500"
     private const val IMG_BACKDROP = "https://image.tmdb.org/t/p/w1280"
 
@@ -238,10 +236,7 @@ object TmdbService {
 
     suspend fun search(query: String): List<TmdbItem> {
         if (query.isBlank()) return emptyList()
-        return when {
-            SIMKL_CLIENT_ID.isNotBlank() -> searchSimkl(query)
-            else -> searchTmdbShared(query.trim().lowercase(), query)
-        }
+        return searchTmdbShared(query.trim().lowercase(), query)
     }
 
     private val searchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -335,25 +330,6 @@ object TmdbService {
         return items
     }
 
-    private suspend fun searchSimkl(query: String): List<TmdbItem> {
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val json = runCatching {
-            app.get("$SIMKL_API/search/simkl?q=$encoded&client_id=$SIMKL_CLIENT_ID", timeout = 5).text
-        }.getOrNull() ?: return emptyList()
-        val items = parseSimklSearch(json)
-        if (items.isEmpty()) return emptyList()
-        return coroutineScope {
-            items.map { item ->
-                async {
-                    if (item.tmdbId != null) item
-                    else item.imdbId?.let { imdb ->
-                        withTimeoutOrNull(1300L) { findByImdb(imdb) }
-                    }?.let { (tmdbId, type) -> item.copy(tmdbId = tmdbId, type = type) }
-                }
-            }.awaitAll().filterNotNull()
-        }.dedupedByTitle()
-    }
-
     fun parseTmdbMultiSearch(raw: String?): List<TmdbItem> {
         if (raw.isNullOrBlank()) return emptyList()
         return try {
@@ -376,37 +352,6 @@ object TmdbService {
                     rating = m.optDouble("vote_average", -1.0).takeIf { it > 0 },
                 )
             }.dedupedByTitle()
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-
-    fun parseSimklSearch(raw: String?): List<TmdbItem> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return try {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                val m = arr.optJSONObject(i) ?: return@mapNotNull null
-                val type = when (m.optString("type")) {
-                    "movie" -> "movie"
-                    "show" -> "series"
-                    else -> return@mapNotNull null
-                }
-                val name = str(m, "title") ?: return@mapNotNull null
-                val ids = m.optJSONObject("ids")
-                val ratings = m.optJSONObject("ratings")
-                val rating = ratings?.optJSONObject("imdb")?.optDouble("rating", -1.0)?.takeIf { it > 0 }
-                    ?: ratings?.optJSONObject("simkl")?.optDouble("rating", -1.0)?.takeIf { it > 0 }
-                TmdbItem(
-                    tmdbId = ids?.optInt("tmdb", -1)?.takeIf { it > 0 },
-                    imdbId = ids?.let { str(it, "imdb") },
-                    type = type,
-                    name = name,
-                    year = str(m, "year")?.take(4),
-                    poster = str(m, "poster"),
-                    rating = rating,
-                )
-            }
         } catch (e: Exception) {
             emptyList()
         }

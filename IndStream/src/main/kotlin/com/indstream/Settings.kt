@@ -1,10 +1,10 @@
-﻿package com.indstream
+package com.indstream
 
 import android.content.Context
 import android.widget.Toast
 import com.indstream.foryou.AppSession
 import com.indstream.foryou.ForYouRefresh
-import com.indstream.resolvers.StremioNuvioAddons
+import com.indstream.resolvers.AddonResolver
 
 object Settings {
 
@@ -320,20 +320,6 @@ object Settings {
         appContext = context.applicationContext
     }
 
-    fun saveAllServersEnabled(context: Context, ids: Collection<String>, on: Boolean) {
-        runCatching {
-            val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            ids.forEach { id ->
-                if (on) edit.remove(SERVER_OFF_PREFIX + id)
-                else edit.putBoolean(SERVER_OFF_PREFIX + id, true)
-            }
-            edit.apply()
-        }
-        serverOff = if (on) serverOff - ids else serverOff + ids
-        serversLoaded = true
-        appContext = context.applicationContext
-    }
-
     fun resetAllServers(context: Context) {
         runCatching {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -457,7 +443,7 @@ object Settings {
 
     fun stremioNuvioAddonUrls(): List<String> {
         if (!stremioNuvioLoaded) loadStremioNuvio()
-        return stremioNuvioUrls ?: StremioNuvioAddons.DEFAULT_URLS
+        return stremioNuvioUrls ?: AddonResolver.DEFAULT_URLS
     }
 
     fun stremioNuvioAddonEnabled(url: String): Boolean {
@@ -501,7 +487,7 @@ object Settings {
         runCatching {
             val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             stremioNuvioUrls = if (!prefs.contains(STREMIO_NUVIO_ADDONS)) {
-                StremioNuvioAddons.DEFAULT_URLS
+                AddonResolver.DEFAULT_URLS
             } else {
                 prefs.getString(STREMIO_NUVIO_ADDONS, "").orEmpty()
                     .split('\n')

@@ -44,7 +44,7 @@ import com.indstream.foryou.AiService
 import com.indstream.foryou.ForYouEngine
 import com.indstream.foryou.ForYouRefresh
 import com.indstream.foryou.SimklHistory
-import com.indstream.resolvers.StremioNuvioAddons
+import com.indstream.resolvers.AddonResolver
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -2146,7 +2146,7 @@ object SettingsUi {
         )
 
         val addonsBody: (LinearLayout, SectionHooks) -> Unit = { content, scope ->
-            var addonUrls = StremioNuvioAddons.urls()
+            var addonUrls = AddonResolver.urls()
             val addonChecks = LinkedHashMap<String, String>()
             var draftVisible = false
             var draftEnabled = true
@@ -2154,7 +2154,7 @@ object SettingsUi {
             var draftText = ""
             var draftField: EditText? = null
 
-            fun addonEnabledCount(): Int = addonUrls.count { StremioNuvioAddons.enabled(it) }
+            fun addonEnabledCount(): Int = addonUrls.count { AddonResolver.enabled(it) }
             fun addonStateText(): String = when {
                 addonUrls.isEmpty() -> "Not configured"
                 else -> "${addonEnabledCount()} of ${addonUrls.size} enabled"
@@ -2175,7 +2175,7 @@ object SettingsUi {
             add(content, addonList, 10)
 
             fun addonTitle(url: String): String =
-                StremioNuvioAddons.cached(url)?.name ?: StremioNuvioAddons.hostOf(url)
+                AddonResolver.cached(url)?.name ?: AddonResolver.hostOf(url)
 
             fun addonSummary(url: String): String {
                 val status = addonChecks[url]
@@ -2188,15 +2188,15 @@ object SettingsUi {
                 val opt = option(addonTitle(url), addonSummary(url))
                 opt.dot.visibility = View.GONE
                 opt.root.isClickable = false
-                paintOption(opt, StremioNuvioAddons.enabled(url))
+                paintOption(opt, AddonResolver.enabled(url))
                 val remove = deleteIcon {
-                    StremioNuvioAddons.remove(context, url)
-                    addonUrls = StremioNuvioAddons.urls()
+                    AddonResolver.remove(context, url)
+                    addonUrls = AddonResolver.urls()
                     addonChecks.remove(url)
                     refreshAddonList()
                 }
-                val enabled = smallToggle(StremioNuvioAddons.enabled(url)) { on ->
-                    StremioNuvioAddons.setEnabled(context, url, on)
+                val enabled = smallToggle(AddonResolver.enabled(url)) { on ->
+                    AddonResolver.setEnabled(context, url, on)
                     paintOption(opt, on)
                     refreshAddonState()
                 }
@@ -2213,7 +2213,7 @@ object SettingsUi {
 
             fun commitDraft(input: EditText, afterAdd: (() -> Unit)? = null) {
                 if (draftAdding) return
-                val normalized = StremioNuvioAddons.normalizeUrl(input.text.toString())
+                val normalized = AddonResolver.normalizeUrl(input.text.toString())
                 if (normalized == null) {
                     input.error = "Enter a valid addon URL"
                     return
@@ -2228,8 +2228,8 @@ object SettingsUi {
                 input.isEnabled = false
                 addonStatus.text = "Checking manifest..."
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                    val manifest = StremioNuvioAddons.manifest(normalized, force = true)
-                    val added = if (manifest == null) null else StremioNuvioAddons.add(context, normalized)
+                    val manifest = AddonResolver.manifest(normalized, force = true)
+                    val added = if (manifest == null) null else AddonResolver.add(context, normalized)
                     input.post {
                         draftAdding = false
                         addonCheck.isEnabled = true
@@ -2242,8 +2242,8 @@ object SettingsUi {
                             input.error = "Addon already added"
                             addonStatus.text = "That addon is already in the list."
                         } else {
-                            StremioNuvioAddons.setEnabled(context, added, draftEnabled)
-                            addonUrls = StremioNuvioAddons.urls()
+                            AddonResolver.setEnabled(context, added, draftEnabled)
+                            addonUrls = AddonResolver.urls()
                             addonChecks[added] = "Manifest OK"
                             draftVisible = false
                             draftField = null
@@ -2328,7 +2328,7 @@ object SettingsUi {
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     val results = coroutineScope {
                         targets.map { url ->
-                            async { url to StremioNuvioAddons.check(url) }
+                            async { url to AddonResolver.check(url) }
                         }.awaitAll()
                     }
                     addonCheck.post {
@@ -2377,7 +2377,7 @@ object SettingsUi {
             fun applyAddonsState(urls: List<String>, enabled: Map<String, Boolean>) {
                 Settings.saveStremioNuvioAddons(context, urls)
                 urls.forEach { Settings.saveStremioNuvioAddonEnabled(context, it, enabled[it] ?: true) }
-                addonUrls = StremioNuvioAddons.urls()
+                addonUrls = AddonResolver.urls()
                 draftVisible = false
                 draftField = null
                 draftText = ""
@@ -2386,19 +2386,19 @@ object SettingsUi {
             var baseAddonUrls = listOf<String>()
             var baseAddonEnabled = mapOf<String, Boolean>()
             scope.onBegin = {
-                baseAddonUrls = StremioNuvioAddons.urls()
-                baseAddonEnabled = baseAddonUrls.associate { it to StremioNuvioAddons.enabled(it) }
+                baseAddonUrls = AddonResolver.urls()
+                baseAddonEnabled = baseAddonUrls.associate { it to AddonResolver.enabled(it) }
             }
             scope.state = {
-                StremioNuvioAddons.urls().joinToString(",") {
-                    "$it=${StremioNuvioAddons.enabled(it)}"
+                AddonResolver.urls().joinToString(",") {
+                    "$it=${AddonResolver.enabled(it)}"
                 }
             }
             scope.restore = { applyAddonsState(baseAddonUrls, baseAddonEnabled) }
             scope.reset = {
                 applyAddonsState(
-                    StremioNuvioAddons.DEFAULT_URLS,
-                    StremioNuvioAddons.DEFAULT_URLS.associateWith { true },
+                    AddonResolver.DEFAULT_URLS,
+                    AddonResolver.DEFAULT_URLS.associateWith { true },
                 )
             }
             scope.dirtyChecks += { draftField?.text?.toString()?.isNotBlank() == true }
@@ -2413,7 +2413,7 @@ object SettingsUi {
                 if (input == null) {
                     true
                 } else {
-                    val normalized = StremioNuvioAddons.normalizeUrl(input.text.toString())
+                    val normalized = AddonResolver.normalizeUrl(input.text.toString())
                     if (normalized == null) {
                         input.error = "Enter a valid addon URL"
                         false

@@ -253,7 +253,7 @@ internal suspend fun fetchMovieBoxBearer(forceRefresh: Boolean): String? {
                 val rung = rungs.optJSONObject(j) ?: continue
                 val url = rung.optString("resourceLink", "").takeIf { it.startsWith("http") } ?: continue
                 val height = rung.optInt("resolution", 0)
-                if (height < 720 || rung.optInt("requireMemberType", 0) != 0) continue
+                if (height in 1..719 || rung.optInt("requireMemberType", 0) != 0) continue
                 if (isMovieboxNoticeUrl(url) || !seen.add(url)) continue
                 rung.optJSONArray("extCaptions")?.let { caps ->
                     for (k in 0 until caps.length()) caps.optJSONObject(k)?.let { captions.put(it) }

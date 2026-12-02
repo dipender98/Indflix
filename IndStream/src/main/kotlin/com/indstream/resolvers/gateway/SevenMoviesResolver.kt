@@ -37,7 +37,7 @@ object SevenMoviesResolver : ProviderResolver {
         else ServerFarm.buildTvUrl(spec, tmdbId.toString(), season, episode)
         val json = fetchText(url, spec.referer, timeoutSec = 10) ?: throw CleanMissException("no api answer")
         val rows = apiDownloadRows(json)
-            .filter { it.height >= 720 }
+            .filter { it.height <= 0 || it.height >= 720 }
             .sortedByDescending { it.height }
             .take(GatewayKit.MAX_FILE_LINKS)
         if (rows.isEmpty()) throw CleanMissException("no download rows")

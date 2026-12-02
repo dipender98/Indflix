@@ -109,14 +109,14 @@ object NetMirrorResolver : ProviderResolver {
             val varsA = async {
                 var text: String? = null
                 val vQuery = if (type == "tv") "?se=$season&ep=$episode" else ""
-                repeat(2) { attempt ->
+                for (attempt in 0 until 2) {
                     text = withTimeoutOrNull(6_000L) {
                         catching {
                             app.get("$base/api/variants-tmdb/$type/$id$vQuery",
                                 timeout = 6, headers = headers).text
                         }.getOrNull()
                     }
-                    if (text != null) return@repeat
+                    if (text != null) break
                     if (attempt == 0) delay(300L)
                 }
                 text

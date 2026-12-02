@@ -68,8 +68,10 @@ internal fun significantQueryTokens(query: String): List<String> =
 
 internal fun tokenMatchScore(token: String, titleTokens: List<String>): Double {
     if (titleTokens.any { it == token }) return 1.0
-    if (titleTokens.any { it.length >= 4 && it.contains(token) }) return 1.0
-    if (token.length >= 4 && titleTokens.any { token.contains(it) }) return 1.0
+    // Containment is only meaningful when both sides carry real content; otherwise
+    // "it" matches "split" and "war" matches "warcraft".
+    if (token.length >= 4 && titleTokens.any { it.length >= 4 && it.contains(token) }) return 1.0
+    if (token.length >= 4 && titleTokens.any { it.length >= 4 && token.contains(it) }) return 1.0
     if (titleTokens.any { it.length >= 3 && (it.startsWith(token) || token.startsWith(it)) }) return 0.9
     val tolerance = if (token.length <= 5) 1 else 2
     if (titleTokens.any { levenshteinDistance(it, token) <= tolerance }) return 0.8

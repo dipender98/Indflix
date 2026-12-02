@@ -353,8 +353,9 @@ internal object GatewayKit {
             ?: finalUrl.substringAfter("dl.php?link=", "")
                 .takeIf { it.startsWith("http") }
             ?: return null
-        return java.net.URLDecoder.decode(raw.replace("&amp;", "&"), "UTF-8")
-            .takeIf { it.startsWith("http") }
+        return runCatching {
+            java.net.URLDecoder.decode(raw.replace("&amp;", "&"), "UTF-8")
+        }.getOrNull()?.takeIf { it.startsWith("http") }
     }
 
 
@@ -464,7 +465,7 @@ internal object GatewayKit {
     }
 
     internal fun seasonPackMatches(text: String, season: Int): Boolean =
-        Regex("""(?i)\bS0?$season(?!\s*[._-]?E\d)""").containsMatchIn(text) ||
+        Regex("""(?i)\bS0?$season(?!\d)(?!\s*[._-]?E\d)""").containsMatchIn(text) ||
             Regex("""(?i)\bSeason\s*0?$season\b""").containsMatchIn(text)
 
     internal fun <T> episodeOrSeason(

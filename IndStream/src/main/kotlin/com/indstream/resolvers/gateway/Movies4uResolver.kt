@@ -91,9 +91,12 @@ object Movies4uResolver : ProviderResolver {
             .ifBlank { hits.firstOrNull { it.first == postUrl }?.second.orEmpty() }
         val postYear = TitleMatch.parseYear(postTitle)
         if (!postYearMatches(expectedYear, postYear, type)) return null
-        val groups = m4uGroups(post, postUrl).filter { GatewayKit.releaseHeightOf(it.heading) >= 720 }
+        val groups = m4uGroups(post, postUrl).filter {
+            val height = GatewayKit.releaseHeightOf(it.heading)
+            height <= 0 || height >= 720
+        }
         if (groups.isEmpty()) return null
-        val postAudio = LinkNaming.languageLabel(postTitle)
+        val postAudio = LinkNaming.languageLabel(postTitle, includeCodes = false)
         val out = mutableListOf<RawStream>()
         val linksPageCache = mutableMapOf<String, List<FileGroup>>()
         if (type == "movie") {

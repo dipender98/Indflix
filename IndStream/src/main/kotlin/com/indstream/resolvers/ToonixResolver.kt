@@ -12,14 +12,25 @@ import com.indstream.RawStream
 import com.indstream.SearchRank
 import com.indstream.ServerSpec
 import com.indstream.TmdbService
-object Toonix {
+object ToonixResolver : ProviderResolver {
+
+    override val id = "toonix"
+    override val needsEpisodeGuard = false
+    override val missIsClean = true
+    override val stageLabel = "toonix payload"
+    override val missMessage = "toonix returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> {
+        val title = TmdbService.fetchMeta(ctx.tmdbId, ctx.type)?.name
+            ?: throw CleanMissException("no title for tmdb=${ctx.tmdbId} (title-keyed API)")
+        return resolveFor(ctx.spec, title, ctx.type, ctx.season, ctx.episode)
+    }
+
     private const val BASE = "https://toonix.bond"
     private const val REFERER = "$BASE/"
-    private val YEAR = Regex("""\b(19|20)\d{2}\b""")
 
     private data class Card(val href: String, val title: String, val movie: Boolean)
 
-    suspend fun resolve(
+    private suspend fun resolveFor(
         spec: ServerSpec,
         title: String,
         type: String,
@@ -186,17 +197,3 @@ object Toonix {
         return shared.toDouble() / maxOf(1, a.split(' ').size)
     }
 }
-
-object ToonixResolver : ProviderResolver {
-    override val id = "toonix"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "toonix payload"
-    override val missMessage = "toonix returned no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> {
-        val title = TmdbService.fetchMeta(ctx.tmdbId, ctx.type)?.name
-            ?: throw CleanMissException("no title for tmdb=${ctx.tmdbId} (title-keyed API)")
-        return Toonix.resolve(ctx.spec, title, ctx.type, ctx.season, ctx.episode)
-    }
-}
-

@@ -119,7 +119,7 @@ class AtlanticTest {
         val height = ManifestKit.bestHeight(parsed!!.variants)
         assertEquals(2160, height)
         assertEquals(4, parsed.variants.size)
-        assertTrue(passesQualityFloor(isAdaptive = true, height = height))
+        assertTrue(passesQualityFloor(height = height))
         assertTrue(parsed.variants.all { it.url.startsWith("https://cdn.example/") })
     }
 
@@ -128,9 +128,9 @@ class AtlanticTest {
         assertEquals(360, ManifestKit.normalizeHeight(640, 266))
         assertEquals(720, ManifestKit.normalizeHeight(1280, 534))
         assertEquals(1080, ManifestKit.normalizeHeight(1920, 800))
-        assertFalse(passesQualityFloor(isAdaptive = true, height = ManifestKit.normalizeHeight(640, 266)))
-        assertTrue(passesQualityFloor(isAdaptive = true, height = ManifestKit.normalizeHeight(1280, 534)))
-        assertTrue(passesQualityFloor(isAdaptive = true, height = ManifestKit.normalizeHeight(1920, 800)))
+        assertFalse(passesQualityFloor(ManifestKit.normalizeHeight(640, 266)))
+        assertTrue(passesQualityFloor(ManifestKit.normalizeHeight(1280, 534)))
+        assertTrue(passesQualityFloor(ManifestKit.normalizeHeight(1920, 800)))
     }
 
     @Test
@@ -143,6 +143,6 @@ class AtlanticTest {
         val parsed = ManifestKit.parseMaster(master, "https://cdn.example/master.m3u8")!!
         val height = ManifestKit.bestHeight(parsed.variants)
         assertEquals(480, height)
-        assertFalse(passesQualityFloor(isAdaptive = true, height = height))
+        assertFalse(passesQualityFloor(height))
     }
 }

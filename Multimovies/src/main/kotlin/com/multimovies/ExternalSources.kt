@@ -553,8 +553,6 @@ data class GdMirrorStream(
 
 object GdMirrorExtractor {
 
-    private const val DEF_API = "https://streams.iqsmartgames.com"
-    private const val DEF_PLAYER = "https://pro.iqsmartgames.com"
     private const val PAGE_BUDGET_MS = 5_000L
     private const val API_BUDGET_MS = 5_000L
     private const val HELPER_BUDGET_MS = 5_000L
@@ -1236,8 +1234,11 @@ object VidboltExtractor {
 
 internal fun resolveTwoEmbedTarget(html: String, imdbId: String?): String? {
     if (html.isBlank()) return null
-    val target = Regex("""data-src\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)
+    val target = Regex("""<iframe[^>]+data-src\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        .find(html)?.groupValues?.get(1)
         ?: Regex("""<iframe[^>]+src\s*=\s*["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+        ?: Regex("""data-src\s*=\s*["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.get(1)
         ?: return null
     if (!imdbId.isNullOrBlank() && !target.contains(imdbId) && target.endsWith("/")) return target + imdbId

@@ -84,7 +84,7 @@ object AtlanticResolver : ProviderResolver {
                 return null
             }
             val height = ManifestKit.bestHeight(master.variants)
-            if (!passesQualityFloor(isAdaptive = true, height = height)) {
+            if (!passesQualityFloor(height = height)) {
                 Log.i("IndStream", "${spec.id}: $stage peak ${ManifestKit.qualityLabel(height)} below floor")
                 return null
             }

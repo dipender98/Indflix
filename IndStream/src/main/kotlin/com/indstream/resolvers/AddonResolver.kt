@@ -21,7 +21,23 @@ import com.indstream.Settings
  * Stremio-compatible addon support. Nuvio uses the same manifest and stream protocol, so both
  * are handled by the same parser.
  */
-object StremioNuvioAddons {
+object AddonResolver : ProviderResolver {
+
+    override val id = SERVER_ID
+    override val needsEpisodeGuard = true
+    override val missIsClean = true
+    override val stageLabel = "addon manifests"
+    override val missMessage = "addons returned no playable streams (soft miss, no breaker trip)"
+
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> {
+        val addonId = ctx.imdbId?.trim()?.takeIf { it.startsWith("tt") }
+        if (addonId == null) {
+            Reporting.failServer(ctx.spec, "IMDB id unavailable for addon lookup (soft miss, no breaker trip)", isCleanMiss = true)
+            return emptyList()
+        }
+        return resolveFor(addonId, ctx.type, ctx.season, ctx.episode)
+    }
+
 
     const val SERVER_ID = "stremio"
     const val SAMPLE_IMDB = "tt1375666"
@@ -262,12 +278,16 @@ object StremioNuvioAddons {
         // The stream name/title is a release or button label, so it is declared evidence:
         // e.g. "Movie.2024.HINDI.1080p" or "Hindi Dubbed". A plain title without a language
         // word contributes nothing, so it still yields blank ("Unknown") honestly.
-        val declared = listOf(source.languages, source.name, source.title, detail)
+        // `languages` is an explicit provider field (codes are valid there); name/title/detail
+        // are free-form release text, where a two-letter word like "It" is not Italian.
+        val declaredLanguages = LinkNaming.languageLabel(source.languages).orEmpty()
+        if (declaredLanguages.isNotBlank()) return declaredLanguages
+        val freeText = listOf(source.name, source.title, detail)
             .filter { it.isNotBlank() }.joinToString("\n")
-        return LinkNaming.languageLabel(declared).orEmpty()
+        return LinkNaming.languageLabel(freeText, includeCodes = false).orEmpty()
     }
 
-    suspend fun resolve(imdbId: String, type: String, season: Int, episode: Int): List<RawStream> {
+    private suspend fun resolveFor(imdbId: String, type: String, season: Int, episode: Int): List<RawStream> {
         val baseId = imdbId.trim()
         if (!baseId.startsWith("tt")) return emptyList()
         val series = type != "movie"
@@ -415,21 +435,3 @@ object StremioNuvioAddons {
         return out
     }
 }
-
-object AddonResolver : ProviderResolver {
-    override val id = StremioNuvioAddons.SERVER_ID
-    override val needsEpisodeGuard = true
-    override val missIsClean = true
-    override val stageLabel = "addon manifests"
-    override val missMessage = "addons returned no playable streams (soft miss, no breaker trip)"
-
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> {
-        val addonId = ctx.imdbId?.trim()?.takeIf { it.startsWith("tt") }
-        if (addonId == null) {
-            Reporting.failServer(ctx.spec, "IMDB id unavailable for addon lookup (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
-        }
-        return StremioNuvioAddons.resolve(addonId, ctx.type, ctx.season, ctx.episode)
-    }
-}
-

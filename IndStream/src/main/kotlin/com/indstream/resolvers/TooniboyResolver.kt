@@ -29,7 +29,16 @@ import com.indstream.TmdbService
  * Tooniboy exposes a small JSON search API and one page per episode/movie.
  * Supported mirrors resolve to verified HLS or loopback MP4 streams.
  */
-object Tooniboy {
+object TooniboyResolver : ProviderResolver {
+
+    override val id = "tooniboy"
+    override val needsEpisodeGuard = true
+    override val missIsClean = true
+    override val stageLabel = "tooniboy mirrors hls"
+    override val missMessage = "tooniboy returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
+        resolveFor(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+
     private const val BASE = "https://tooniboy.xyz"
     private const val REFERER = "$BASE/"
     private const val CLOUDY = "https://cloudy.upns.one"
@@ -51,7 +60,7 @@ object Tooniboy {
     private data class Page(val text: String, val url: String)
     private data class Probe(val master: String, val height: Int, val label: String)
 
-    suspend fun resolve(
+    private suspend fun resolveFor(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -502,14 +511,4 @@ object Tooniboy {
         "Accept" to "application/json, text/plain, */*",
         "Referer" to REFERER,
     )
-}
-
-object TooniboyResolver : ProviderResolver {
-    override val id = "tooniboy"
-    override val needsEpisodeGuard = true
-    override val missIsClean = true
-    override val stageLabel = "tooniboy mirrors hls"
-    override val missMessage = "tooniboy returned no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        Tooniboy.resolve(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 }

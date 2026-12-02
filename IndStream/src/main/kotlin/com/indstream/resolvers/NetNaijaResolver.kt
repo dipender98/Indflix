@@ -13,7 +13,16 @@ import com.indstream.LinkNaming
 import com.indstream.RawStream
 import com.indstream.ServerSpec
 import com.indstream.TmdbService
-object NetNaija {
+object NetNaijaResolver : ProviderResolver {
+
+    override val id = "netnaija"
+    override val needsEpisodeGuard = false
+    override val missIsClean = true
+    override val stageLabel = "netnaija api"
+    override val missMessage = "netnaija returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
+        resolveFor(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
+
     private const val BASE = "https://h5-api.aoneroom.com"
     private const val H5 = "https://h5.aoneroom.com"
     private const val SITE = "https://netnaija.film"
@@ -26,7 +35,7 @@ object NetNaija {
     @Volatile private var token: String? = null
     @Volatile private var tokenAt = 0L
 
-    suspend fun resolve(
+    private suspend fun resolveFor(
         spec: ServerSpec,
         tmdbId: Int,
         type: String,
@@ -252,14 +261,3 @@ object NetNaija {
         return LinkNaming.languageNameOrNull(bracket).orEmpty()
     }
 }
-
-object NetNaijaResolver : ProviderResolver {
-    override val id = "netnaija"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "netnaija api"
-    override val missMessage = "netnaija returned no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        NetNaija.resolve(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
-}
-

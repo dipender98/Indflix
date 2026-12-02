@@ -28,10 +28,7 @@ class QualityFloorMmTest {
     )
 
     private fun floor(l: ExtractorLink): Boolean =
-        MultimoviesProvider.passesQualityFloor(
-            l.type == ExtractorLinkType.M3U8,
-            l.quality,
-        )
+        MultimoviesProvider.passesQualityFloor(l.quality)
 
     @Test
     fun sub720Progressive_dropped() {
@@ -48,9 +45,9 @@ class QualityFloorMmTest {
     }
 
     @Test
-    fun adaptive_alwaysPasses_evenKnownSub720() {
-        assertTrue(floor(link("https://x/master360.m3u8", ExtractorLinkType.M3U8, 360)))
-        assertTrue(floor(link("https://x/master480.m3u8", ExtractorLinkType.M3U8, 480)))
+    fun adaptive_knownSub720_dropped() {
+        assertFalse(floor(link("https://x/master360.m3u8", ExtractorLinkType.M3U8, 360)))
+        assertFalse(floor(link("https://x/master480.m3u8", ExtractorLinkType.M3U8, 480)))
     }
 
     @Test

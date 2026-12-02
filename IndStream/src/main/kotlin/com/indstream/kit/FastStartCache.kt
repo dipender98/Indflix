@@ -8,8 +8,9 @@ import com.indstream.SubtitleKit
         private const val MAX_ENTRIES = 64
         private const val MAX_SUBTITLE_ENTRIES = 256
         private data class Entry(val streams: List<RawStream>, val expiresAt: Long)
+        private data class SubtitleEntry(val tracks: List<SubtitleKit.Track>, val expiresAt: Long)
         private val map = java.util.concurrent.ConcurrentHashMap<String, Entry>()
-        private val subtitles = java.util.concurrent.ConcurrentHashMap<String, List<SubtitleKit.Track>>()
+        private val subtitles = java.util.concurrent.ConcurrentHashMap<String, SubtitleEntry>()
         private val subtitleProbes = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
         fun key(tmdbId: Int, type: String, season: Int, episode: Int) = "$tmdbId|$type|$season|$episode"
@@ -89,7 +90,14 @@ import com.indstream.SubtitleKit
             }
         }
 
-        fun subtitlesFor(url: String): List<SubtitleKit.Track> = subtitles[url].orEmpty()
+        fun subtitlesFor(url: String): List<SubtitleKit.Track> {
+            val e = subtitles[url] ?: return emptyList()
+            if (System.currentTimeMillis() > e.expiresAt) {
+                subtitles.remove(url, e)
+                return emptyList()
+            }
+            return e.tracks
+        }
 
         fun subtitlesProbed(url: String): Boolean {
             val at = subtitleProbes[url] ?: return false
@@ -111,10 +119,14 @@ import com.indstream.SubtitleKit
 
         fun putSubtitles(url: String, tracks: List<SubtitleKit.Track>) {
             if (url.isBlank() || tracks.isEmpty()) return
-            subtitles[url] = tracks
-            while (subtitles.size > MAX_SUBTITLE_ENTRIES) {
-                val oldest = subtitles.keys.firstOrNull() ?: break
-                subtitles.remove(oldest)
+            val now = System.currentTimeMillis()
+            subtitles[url] = SubtitleEntry(tracks, now + TTL_MS)
+            if (subtitles.size > MAX_SUBTITLE_ENTRIES) {
+                subtitles.entries.removeIf { now > it.value.expiresAt }
+                while (subtitles.size > MAX_SUBTITLE_ENTRIES) {
+                    val oldest = subtitles.minByOrNull { it.value.expiresAt }?.key ?: break
+                    subtitles.remove(oldest)
+                }
             }
         }
     }

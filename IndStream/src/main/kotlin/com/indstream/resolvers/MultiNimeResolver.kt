@@ -21,7 +21,16 @@ import com.indstream.WasmByteMixer
  * behind two layers: the API token is AES encrypted, and the resulting HLS playlists
  * are XOR-obfuscated with a key stored in the player WASM module.
  */
-object MultiNime {
+object MultiNimeResolver : ProviderResolver {
+
+    override val id = "multinime"
+    override val needsEpisodeGuard = false
+    override val missIsClean = true
+    override val stageLabel = "multinime flixcloud"
+    override val missMessage = "multinime returned no streams (soft miss, no breaker trip)"
+    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
+        resolveFor(ctx.tmdbId, ctx.type, ctx.season, ctx.episode, ctx.spec.name)
+
 
     private const val BASE = "https://multinime.site"
     private const val UA =
@@ -40,13 +49,7 @@ object MultiNime {
         val lang: String,
     )
 
-    private data class EmbedStream(
-        val url: String,
-        val label: String,
-        val subtitles: List<SubtitleKit.Track>,
-    )
-
-    suspend fun resolve(
+    private suspend fun resolveFor(
         tmdbId: Int,
         type: String,
         season: Int,
@@ -315,14 +318,3 @@ object MultiNime {
         return out
     }
 }
-
-object MultiNimeResolver : ProviderResolver {
-    override val id = "multinime"
-    override val needsEpisodeGuard = false
-    override val missIsClean = true
-    override val stageLabel = "multinime flixcloud"
-    override val missMessage = "multinime returned no streams (soft miss, no breaker trip)"
-    override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
-        MultiNime.resolve(ctx.tmdbId, ctx.type, ctx.season, ctx.episode, ctx.spec.name)
-}
-

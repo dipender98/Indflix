@@ -193,9 +193,6 @@ object Catalogue {
     fun enabledRows(): List<Pair<String, String>> =
         allRows().filter { (key, _) -> Settings.catalogueEnabled(key) }
 
-    fun orderedRows(): List<Pair<String, String>> =
-        arrange(enabledRows(), Settings.catalogueOrder())
-
     fun forYouRows(): List<Pair<String, String>> =
         if (SimklHistory.isSignedIn()) {
             forYouRowTitles().filter { (key, _) -> Settings.catalogueEnabled(key) }

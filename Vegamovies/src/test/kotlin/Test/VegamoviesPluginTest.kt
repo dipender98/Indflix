@@ -257,7 +257,7 @@ class VegamoviesPluginTest {
             "Avengers: Endgame (2019) {Hindi-English} 1080p BluRay x264 [4.3GB]"
         )
         assertTrue(toks.contains("1080p"), toks.toString())
-        assertTrue(toks.contains("{Hindi-English}"), toks.toString())
+        assertTrue(toks.contains("{Hindi + English}"), toks.toString())
         assertTrue(toks.contains("BluRay") && toks.contains("x264"), toks.toString())
         assertTrue(toks.contains("4.3GB"), toks.toString())
     }
@@ -285,7 +285,7 @@ class VegamoviesPluginTest {
             )
         )
         assertTrue(both.startsWith("G-Drive (Google Drive) [Streamable+Downloadable]"), both)
-        assertTrue(both.contains("720p") && both.contains("{Hindi-English}") && both.contains("1.7GB"), both)
+        assertTrue(both.contains("720p") && both.contains("{Hindi + English}") && both.contains("1.7GB"), both)
 
         val dl = LinkNaming.displayName(
             RawLink("https://vcloud.fit/abc123xyz", Servers.VCLOUD, "Season 1 {Hindi-Korean} 480p WEB-DL x264 [200MB/E]", true, 1, 2)

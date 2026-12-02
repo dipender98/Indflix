@@ -21,7 +21,8 @@ internal object Servers {
         url.contains("fastdl") -> GDRIVE
         url.contains("vcloud") -> VCLOUD
         url.contains("hubcloud") || url.contains("nexdrive") || url.endsWith(".zip", ignoreCase = true) -> ZIP
-        else -> GDRIVE
+        // Unknown hosts must not be labelled or given G-Drive headers on a guess.
+        else -> GATE
     }
 }
 
@@ -76,8 +77,9 @@ internal object LinkNaming {
             )
         }
 
-        Regex("""([{\[](?:Hindi|English|Dual|Multi|Tamil|Telugu|Korean|Japanese|Chinese|French|Spanish|German|Italian|Russian|Turkish|Malayalam|Kannada|Bengali|Marathi|Gujarati|Punjabi)[^)}\]]{0,60}[}\]])""", RegexOption.IGNORE_CASE)
-            .find(heading)?.let { out.add(it.groupValues[1]) }
+        languageTokens(heading).takeIf { it.isNotEmpty() }?.let { langs ->
+            out.add(langs.joinToString(" + ", prefix = "{", postfix = "}"))
+        }
 
         Regex("""(?i)\b(web[\s-]?dl|webrip|bluray|bdrip|brrip|hdrip|hdcam|hdtc|hdts|telesync|dvdrip|ppvrip|amzn|dsny\+?|atvp\+?|hmax|nfx?|x264|x265|hevc|avc|aac\d(?:\.\d)?|ddp?\d(?:\.\d)?|e-?ac3|atmos|hdr10\+?|hdr|60\s?fps)\b""")
             .findAll(heading)
@@ -93,6 +95,35 @@ internal object LinkNaming {
         if (isPack(heading)) out.add("Complete")
 
         return out.toList()
+    }
+
+    private val LANGUAGE_WORDS = listOf(
+        "Hindi", "English", "Tamil", "Telugu", "Malayalam", "Kannada", "Bengali",
+        "Marathi", "Gujarati", "Punjabi", "Korean", "Japanese", "Chinese", "French",
+        "Spanish", "German", "Italian", "Russian", "Turkish", "Arabic", "Portuguese",
+    )
+
+    /**
+     * Turns a language bracket into at most three ordered names, or "Multi" when the
+     * release declares more than three tracks. Unknown wording such as "Dual Audio"
+     * is surfaced as-is instead of being mistaken for a language.
+     */
+    private fun languageTokens(heading: String): List<String> {
+        val brackets = Regex("""[\[{]([^\]}]{0,80})[\]}]""").findAll(heading)
+            .map { it.groupValues[1] }
+        for (raw in brackets) {
+            val found = LANGUAGE_WORDS.filter { lang ->
+                Regex("""(?i)(?<![a-z])${Regex.escape(lang)}(?![a-z])""").containsMatchIn(raw)
+            }
+            if (found.isNotEmpty()) {
+                if (found.size > 3) return listOf("Multi")
+                return found.sortedWith(compareBy({ it != "Hindi" }, { it != "English" }))
+            }
+            val dual = Regex("""(?i)\b(?:dual|multi)\s*audio\b""").find(raw)?.value
+            if (dual != null) return listOf(dual.lowercase().replaceFirstChar { it.uppercase() })
+            if (Regex("""(?i)\bmulti\b""").containsMatchIn(raw)) return listOf("Multi")
+        }
+        return emptyList()
     }
 
     private fun normalizeSize(size: String): String =
@@ -150,10 +181,4 @@ internal object LinkNaming {
 
     fun isPack(text: String?): Boolean =
         text != null && Regex("""(?i)\b(batch|pack|zip)\b""").containsMatchIn(text)
-
-    fun resolveKind(chipText: String, heading: String, gatewayTitle: String?, concreteUrl: String): String {
-        kindFromChip(chipText).ifBlank { kindFromChip(heading) }.ifBlank {
-            gatewayTitle?.let { kindFromChip(it) }.orEmpty()
-        }.ifBlank { Servers.kindOf(concreteUrl) }.let { return it }
-    }
 }

@@ -137,30 +137,6 @@ import com.indstream.TmdbService
         return java.net.URLEncoder.encode(once, "UTF-8").replace("+", "%20")
     }
 
-    internal suspend fun resolveMovy(
-        spec: ServerSpec, tmdbId: Int, type: String, season: Int, episode: Int,
-    ): List<RawStream> {
-        return resolveWecollegeSources(
-            spec, tmdbId, type, season, episode,
-            referer = "https://www.movy.sx/",
-            lanes = MOVY_LANES,
-            laneTimeoutSec = 7,
-            logTag = "Movy",
-        )
-    }
-
-    internal suspend fun resolveVidy(
-        spec: ServerSpec, tmdbId: Int, type: String, season: Int, episode: Int,
-    ): List<RawStream> {
-        return resolveWecollegeSources(
-            spec, tmdbId, type, season, episode,
-            referer = "https://www.vidy.st/",
-            lanes = VIDY_LANES,
-            laneTimeoutSec = 6,
-            logTag = "Vidy",
-        )
-    }
-
     internal suspend fun resolveWecollegeSources(
         spec: ServerSpec,
         tmdbId: Int,
@@ -207,7 +183,8 @@ import com.indstream.TmdbService
         val deadline = System.currentTimeMillis() + 18_000L
         for (lane in lanes) {
             if (out.size >= 6 || System.currentTimeMillis() > deadline) break
-            val query = params.joinToString("&") { "${it.first}=${it.second}" } + "&enc=2&seed=$seed"
+            val query = params.joinToString("&") { "${it.first}=${it.second}" } +
+                "&enc=2&seed=" + java.net.URLEncoder.encode(seed, "UTF-8")
             val cipher = withTimeoutOrNull(laneTimeoutSec * 1000L) {
                 catching {
                     app.get("$base/$lane/sources?$query", timeout = laneTimeoutSec, headers = headers).text
@@ -217,7 +194,7 @@ import com.indstream.TmdbService
             for (s in movySources(plain)) {
                 if (out.containsKey(s.url)) continue
                 val height = movyHeight(s.quality)
-                if (height >= 720) {
+                if (height <= 0 || height >= 720) {
                     val isDash = s.url.contains(".mpd", ignoreCase = true)
                     out[s.url] = RawStream(
                         serverId = spec.id, serverName = spec.name,

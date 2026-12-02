@@ -11,6 +11,8 @@ internal object VcloudResolver {
     private val cacheSize
         get() = 64
 
+    private const val CACHE_TTL_MS = 10 * 60 * 1000L
+
     val ATOB_ATOB = Regex(
         """var\s+url\s*=\s*atob\s*\(\s*atob\s*\(\s*['"]([A-Za-z0-9+/=]{16,})['"]\s*\)\s*\)""",
     )
@@ -22,27 +24,32 @@ internal object VcloudResolver {
 
     val STREAMABLE_HOST = Regex("""(r2\.cloudflarestorage\.com|r2\.dev)""", RegexOption.IGNORE_CASE)
 
-    private val directCache = ConcurrentHashMap<String, List<VcloudStream>>()
+    private val directCache = ConcurrentHashMap<String, Cached>()
+
+    private data class Cached(val streams: List<VcloudStream>, val at: Long = System.currentTimeMillis())
+
+    private fun fresh(url: String): List<VcloudStream>? =
+        directCache[url]?.takeIf { System.currentTimeMillis() - it.at < CACHE_TTL_MS }?.streams
 
     suspend fun resolve(
         vcloudUrl: String,
         referer: String,
         headers: Map<String, String>,
     ): List<VcloudStream> {
-        directCache[vcloudUrl]?.let { return it }
+        fresh(vcloudUrl)?.let { return it }
         val page = runCatching {
             app.get(vcloudUrl, timeout = 15, headers = headers + mapOf("Referer" to referer)).text
         }.getOrNull() ?: return emptyList()
         val tokenUrl = page.let { p ->
             ATOB_ATOB.find(p)?.groupValues?.get(1)?.let { decodeDoubleAtob(it) }
-        }?.takeIf { it.startsWith("http") } ?: return rememberEmpty(vcloudUrl)
+        }?.takeIf { it.startsWith("http") } ?: return emptyList()
         val token = runCatching {
             app.get(
                 tokenUrl,
                 timeout = 15,
                 headers = headers + mapOf("Referer" to vcloudUrl),
             ).text
-        }.getOrNull() ?: return rememberEmpty(vcloudUrl)
+        }.getOrNull() ?: return emptyList()
         val seen = ArrayList<VcloudStream>(4)
         val urls = LinkedHashSet<String>()
         BTN.findAll(token).forEach { m ->
@@ -58,13 +65,9 @@ internal object VcloudResolver {
                 seen += VcloudStream(abs, label.take(20).ifBlank { "FSL" })
             }
         }
-        if (seen.isNotEmpty() && directCache.size < cacheSize) directCache[vcloudUrl] = seen
+        // Failures are not cached, so a transient timeout retries on the next tap.
+        if (seen.isNotEmpty() && directCache.size < cacheSize) directCache[vcloudUrl] = Cached(seen)
         return seen
-    }
-
-    private fun rememberEmpty(vcloudUrl: String): List<VcloudStream> {
-        if (directCache.size < cacheSize) directCache[vcloudUrl] = emptyList()
-        return emptyList()
     }
 
     internal fun decodeDoubleAtob(blob: String): String? = try {

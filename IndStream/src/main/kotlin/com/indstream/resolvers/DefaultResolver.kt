@@ -175,20 +175,22 @@ object DefaultResolver : ProviderResolver {
 
         val masterUrl = source.optString("url").takeIf { it.isNotBlank() }
         val inlineManifest = source.optString("manifest").takeIf { it.isNotBlank() && it.contains("#EXT-X-STREAM-INF") }
-        if (masterUrl != null || inlineManifest != null) {
-            val url = masterUrl ?: ""
-            val isHls = inlineManifest != null || url.contains(".m3u8", ignoreCase = true)
+        if (masterUrl != null) {
+            val isHls = inlineManifest != null || masterUrl.contains(".m3u8", ignoreCase = true)
             val (label, height) = when {
                 inlineManifest != null -> probeAudioInlineHeight(inlineManifest)
-                isHls && url.isNotBlank() -> probeAudioHeight(url, referer)
+                isHls -> probeAudioHeight(masterUrl, referer)
                 else -> "" to 0
             }
             out.add(RawStream(
                 serverId = spec.id, serverName = spec.name,
-                url = url, isM3u8 = isHls, referer = referer,
+                url = masterUrl, isM3u8 = isHls, referer = referer,
                 qualityHint = height,
                 audioLabel = label, inlineManifest = inlineManifest,
             ))
+        } else if (inlineManifest != null) {
+            // A manifest without a media URL cannot be handed to the player.
+            Log.w("IndStream", "${spec.id}: inline manifest without a media URL cannot be played (skipped)")
         }
 
         source.optJSONArray("qualities")?.let { arr ->
@@ -197,10 +199,15 @@ object DefaultResolver : ProviderResolver {
                 val qUrl = q.optString("url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val qLabel = q.optString("quality").takeIf { it.isNotBlank() }
                 val height = qLabel?.let { HEIGHT_NUM.find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 0
-                val audio = listOf("language", "lang", "audio", "label", "title")
+                val declaredLanguage = listOf("language", "lang")
                     .mapNotNull { key -> q.optString(key).takeIf { it.isNotBlank() } }
                     .joinToString(", ")
                     .let { LinkNaming.languageLabel(it) }
+                val freeFormLanguage = listOf("audio", "label", "title")
+                    .mapNotNull { key -> q.optString(key).takeIf { it.isNotBlank() } }
+                    .joinToString(", ")
+                    .let { LinkNaming.languageLabel(it, includeCodes = false) }
+                val audio = declaredLanguage.ifBlank { freeFormLanguage }
                 RawStream(
                     serverId = spec.id, serverName = spec.name,
                     url = qUrl, isM3u8 = false, referer = referer,

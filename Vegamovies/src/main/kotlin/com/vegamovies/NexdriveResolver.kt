@@ -13,9 +13,6 @@ internal data class GatewayExpansion(
     companion object {
         val EMPTY = GatewayExpansion(emptyList(), null)
     }
-
-    val episodeCount: Int
-        get() = links.groupingBy { it.kind }.eachCount().values.maxOrNull() ?: 0
 }
 
 internal object NexdriveResolver {
@@ -43,7 +40,7 @@ internal object NexdriveResolver {
         pageReferer: String,
         headers: Map<String, String>,
     ): GatewayExpansion {
-        cache[gatewayUrl]?.let { return it }
+        cache[gatewayUrl]?.takeIf { it.isFresh() }?.let { return it.value }
         var html: String? = null
         for (attempt in 1..2) {
             html = runCatching {
@@ -67,7 +64,7 @@ internal object NexdriveResolver {
         FASTDL_REGEX.findAll(html).forEachIndexed { i, m -> links += Concrete(Servers.GDRIVE, m.value, i) }
         VCLOUD_REGEX.findAll(html).forEachIndexed { i, m -> links += Concrete(Servers.VCLOUD, m.value, i) }
         val result = GatewayExpansion(links, title)
-        if (result.links.isNotEmpty() && cache.size < 96) cache[gatewayUrl] = result
+        if (result.links.isNotEmpty() && cache.size < 96) cache[gatewayUrl] = Cached(result)
         return result
     }
 
@@ -76,7 +73,7 @@ internal object NexdriveResolver {
         referer: String,
         headers: Map<String, String>,
     ): String? {
-        directCache[embedUrl]?.let { return it.ifEmpty { null } }
+        directCache[embedUrl]?.takeIf { it.isFresh() }?.let { return it.value }
         var body: String? = null
         for (attempt in 1..2) {
             body = runCatching {
@@ -92,7 +89,8 @@ internal object NexdriveResolver {
             if (body?.let { extractDirect(it) } != null) break
         }
         val direct = body?.let { extractDirect(it) }
-        if (directCache.size < 96) directCache[embedUrl] = direct ?: ""
+        // Never memoize a failure: one timeout should not disable the embed until restart.
+        if (direct != null && directCache.size < 96) directCache[embedUrl] = Cached(direct)
         return direct
     }
 
@@ -109,7 +107,13 @@ internal object NexdriveResolver {
         return DIRECT_REGEX.find(body)?.value
     }
 
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, GatewayExpansion>()
+    private const val CACHE_TTL_MS = 10 * 60 * 1000L
 
-    private val directCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private data class Cached<T>(val value: T, val at: Long = System.currentTimeMillis()) {
+        fun isFresh(): Boolean = System.currentTimeMillis() - at < CACHE_TTL_MS
+    }
+
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Cached<GatewayExpansion>>()
+
+    private val directCache = java.util.concurrent.ConcurrentHashMap<String, Cached<String>>()
 }

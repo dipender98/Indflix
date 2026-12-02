@@ -144,13 +144,6 @@ object SearchRank {
 
     internal data class Score(val total: Double, val parts: List<ScorePart>) {
         val tier: Double get() = parts.firstOrNull { it.label == "match" }?.points ?: 0.0
-
-        fun explain(): String = parts
-            .filter { it.points != 0.0 }
-            .joinToString(", ") { part ->
-                val sign = if (part.points > 0) "+" else ""
-                "${part.label}:$sign${part.points.toInt()}"
-            }
     }
 
     internal data class Meta(
@@ -728,5 +721,4 @@ object SearchRank {
         return 0.6 * rel + 0.4 * pop
     }
 
-    fun dedupeKey(name: String, year: Int?): String = normalizeTitle(name) + "|" + (year ?: 0)
 }

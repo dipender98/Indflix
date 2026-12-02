@@ -652,14 +652,20 @@ object Settings {
                 .start()
         }
 
+        var verifying = false
         fun tmdbVerifyNow(key: String) {
+            if (verifying) return
             tmdbKeyProblem(key)?.let { tmdbKeyInput.error = it; return }
+            verifying = true
             tmdbStatusText.text = "Verifying key..."
             Thread {
                 val msg = runCatching {
                     kotlinx.coroutines.runBlocking { TmdbService.testTmdbKey(key) }
                 }.getOrDefault("Verify failed - no network?")
-                tmdbKeyInput.post { tmdbStatusText.text = msg }
+                tmdbKeyInput.post {
+                    if (!closing) tmdbStatusText.text = msg
+                    verifying = false
+                }
             }.start()
         }
         verify.setOnClickListener { tmdbVerifyNow(tmdbKeyInput.text.toString()) }
