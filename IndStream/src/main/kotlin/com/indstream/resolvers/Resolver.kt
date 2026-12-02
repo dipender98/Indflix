@@ -7,7 +7,6 @@ import com.indstream.resolvers.gateway.BollyflixResolver
 import com.indstream.resolvers.gateway.FourKHDHubResolver
 import com.indstream.resolvers.gateway.FslResolver
 import com.indstream.resolvers.gateway.HDHub4uResolver
-import com.indstream.resolvers.gateway.Movies4uResolver
 import com.indstream.resolvers.gateway.MultiMoviesResolver
 import com.indstream.resolvers.gateway.HindMoviezResolver
 import com.indstream.resolvers.gateway.MoviesDriveResolver
@@ -45,10 +44,7 @@ object ResolverRegistry {
         register(MovyResolver)
         register(VidBoltResolver)
         register(GdMirrorResolver)
-        register(BingrResolver)
         register(VidriftResolver)
-        register(AtlanticResolver)
-        register(CineverseResolver)
         register(VidLinkResolver)
         register(NetMirrorResolver)
         register(AnimeWorldResolver)
@@ -60,7 +56,6 @@ object ResolverRegistry {
         register(HDHub4uResolver)
         register(MoviesDriveResolver)
         register(SevenMoviesResolver)
-        register(Movies4uResolver)
         register(BollyflixResolver)
         register(MultiMoviesResolver)
         register(AddonResolver)

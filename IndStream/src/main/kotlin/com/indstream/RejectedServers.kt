@@ -122,6 +122,19 @@ object RejectedServers {
         RejectedServer("uhdmovies", "UHDMovies", "not-suitable",
             "4K/dual-audio DDL, but end-to-end resolves too slowly to be usable: search ~3.5s plus a serial linkszilla -> hubcloud/gdflix/megaup/multiup chain; live probe ~28s with repeated connection resets. Removed in v126.",
             "28s for 8 streams, 3+ connection resets", "v126"),
+
+        RejectedServer("cineverse", "CineStream", "removed-dead",
+            "Embed page loads but no statically extractable stream; proxy.php output is JS-rendered (no media URL in HTML), 0 streams on fresh live probes across movie+TV titles. Removed; re-add only with a working media-extraction path.",
+            "no m3u8/mp4/mpd in page or proxy output; 0 streams x2; 2026-12-02 sweep", "2026-12-02-sweep"),
+        RejectedServer("bingr", "Bingr", "removed-dead",
+            "Watch page loads but master.m3u8 no longer present in static HTML; API host returns a permanent redirect; 0 streams on fresh live probes. Removed; re-add only with a verified stream path.",
+            "no master.m3u8 in HTML; API host permanently redirects; 0 streams x2; 2026-12-02 sweep", "2026-12-02-sweep"),
+        RejectedServer("atlantic", "Atlantic", "removed-dead",
+            "CDN returns HTTP 429 rate-limit and times out; fallback mirror host dead/no sources; 0 streams on fresh live probes. Removed; re-add only with a non-429 CDN.",
+            "429 + timeout; fallback dead; 0 streams; 2026-12-02 sweep", "2026-12-02-sweep"),
+        RejectedServer("movies4u", "Movies4u", "removed-dead",
+            "Search endpoint returns a search-engine results page instead of JSON hits; no search hits; 0 streams on fresh live probes. Removed; re-add only with a working search/API.",
+            "lookup.php returns a non-JSON results page; no search hits x2; 2026-12-02 sweep", "2026-12-02-sweep"),
     )
 
     val ids: Set<String> = all.map { it.id }.toSet()
