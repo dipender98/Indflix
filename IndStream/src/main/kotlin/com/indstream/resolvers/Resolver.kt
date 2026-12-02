@@ -47,6 +47,7 @@ object ResolverRegistry {
         register(VidriftResolver)
         register(VidLinkResolver)
         register(NetMirrorResolver)
+        register(AtlanticResolver)
         register(AnimeWorldResolver)
         register(HiAnimeResolver)
         register(MovieBoxResolver)

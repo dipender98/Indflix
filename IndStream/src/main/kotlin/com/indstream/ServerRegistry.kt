@@ -128,6 +128,15 @@ object ServerFarm {
             speed = ServerSpeed.FAST, reliable = true, downloadFriendly = true,
         ),
         ServerSpec(
+            id = "atlantic", name = "Atlantic",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://stream.hls.lol/mbox?tmdbId={id}&type=movie",
+            tvUrl = "https://stream.hls.lol/mbox?tmdbId={id}&type=tv&seasonId={season}&episodeId={episode}",
+            isJsonApi = true, referer = "https://atlantic.bz/",
+            hasSubtitles = false, timeoutSec = 20,
+            speed = ServerSpeed.FAST,
+        ),
+        ServerSpec(
             id = "multimovies", name = "MultiMovies",
             idType = ServerIdType.TMDB,
             movieUrl = "https://m1.multimovies.courses/search?q={id}",
