@@ -1,7 +1,7 @@
 package Test
 
-import com.indstream.ServerFarm
-import com.indstream.ServerIdType
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerIdType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

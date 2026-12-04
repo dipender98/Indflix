@@ -1,14 +1,11 @@
 package Test
 
-import com.indstream.resolvers.NetMirrorResolver
-
-import com.indstream.kit.withJsonSubtitles
-
-import com.indstream.RawStream
-
-import com.indstream.ServerFarm
-import com.indstream.ServerIdType
-import com.indstream.StreamEngine
+import com.indstream.providers.netmirror.NetMirrorResolver
+import com.indstream.util.withJsonSubtitles
+import com.indstream.shared.RawStream
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerIdType
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

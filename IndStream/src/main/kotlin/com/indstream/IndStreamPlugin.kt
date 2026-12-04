@@ -28,8 +28,27 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.selects.select
 
-import com.indstream.resolvers.MovieBoxResolver
-import com.indstream.kit.FastStartCache
+import com.indstream.providers.moviebox.MovieBoxResolver
+import com.indstream.util.FastStartCache
+
+import com.indstream.catalog.Catalogue
+import com.indstream.catalog.ImdbService
+import com.indstream.catalog.SearchRank
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerIdType
+import com.indstream.catalog.TmdbService
+import com.indstream.catalog.TmdbUrlParser
+import com.indstream.shared.RawStream
+import com.indstream.shared.StreamEngine
+import com.indstream.util.Btttr
+import com.indstream.util.HttpKit
+import com.indstream.util.LocalStreamBridge
+import com.indstream.util.M3uPlaylists
+import com.indstream.util.ManifestKit
+import com.indstream.util.ManifestLanguageProxy
+import com.indstream.util.SubtilesProvider
+import com.indstream.util.WyzieSubs
+
 @CloudstreamPlugin
 class IndStream : Plugin() {
     override fun load(context: Context) {
@@ -254,7 +273,7 @@ class IndStreamProvider : MainAPI() {
     private fun playlistQuality(height: Int): SearchQuality? = when {
         height >= 2160 -> SearchQuality.FourK
         height >= 1080 -> SearchQuality.HQ
-        height >= 720 -> SearchQuality.HD
+        height >= Config.MIN_HEIGHT -> SearchQuality.HD
         height > 0 -> SearchQuality.SD
         else -> null
     }

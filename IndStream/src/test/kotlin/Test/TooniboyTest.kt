@@ -1,8 +1,8 @@
 package Test
 
-import com.indstream.Base64Kit
-import com.indstream.ServerFarm
-import com.indstream.resolvers.TooniboyResolver
+import com.indstream.util.Base64Kit
+import com.indstream.catalog.ServerFarm
+import com.indstream.providers.tooniboy.TooniboyResolver
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking

@@ -1,9 +1,8 @@
 package Test
 
-import com.indstream.RawStream
-
-import com.indstream.ServerFarm
-import com.indstream.StreamEngine
+import com.indstream.shared.RawStream
+import com.indstream.catalog.ServerFarm
+import com.indstream.shared.StreamEngine
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test

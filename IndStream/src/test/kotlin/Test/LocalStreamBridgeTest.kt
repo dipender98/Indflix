@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.LocalStreamBridge
+import com.indstream.util.LocalStreamBridge
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URL

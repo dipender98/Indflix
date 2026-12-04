@@ -1,8 +1,8 @@
 package Test
 
-import com.indstream.ServerFarm
-import com.indstream.resolvers.AddonResolver
-import com.indstream.resolvers.ResolverRegistry
+import com.indstream.catalog.ServerFarm
+import com.indstream.providers.addon.AddonResolver
+import com.indstream.providers.ResolverRegistry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

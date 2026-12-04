@@ -1,12 +1,12 @@
 package Test
 
-import com.indstream.RawStream
-
-import com.indstream.StreamEngine
+import com.indstream.shared.RawStream
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-import com.indstream.kit.FastStartCache
+import com.indstream.util.FastStartCache
+
 class GdMirrorCacheTest {
     private fun gd(url: String) = RawStream(
         serverId = "gdmirror",

@@ -1,10 +1,9 @@
 package Test
 
-import com.indstream.resolvers.MovieBoxResolver
-
-import com.indstream.ServerFarm
-import com.indstream.ServerIdType
-import com.indstream.StreamEngine
+import com.indstream.providers.moviebox.MovieBoxResolver
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerIdType
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

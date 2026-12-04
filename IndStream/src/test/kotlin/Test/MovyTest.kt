@@ -1,8 +1,8 @@
 package Test
 
-import com.indstream.kit.movyDecrypt
-import com.indstream.kit.movySources
-import com.indstream.StreamEngine
+import com.indstream.util.movyDecrypt
+import com.indstream.util.movySources
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

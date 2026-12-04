@@ -1,10 +1,10 @@
 package Test
 
-import com.indstream.AbyssProxy
-import com.indstream.HttpKit
-import com.indstream.PlaybackHeaders
-import com.indstream.ServerFarm
-import com.indstream.StreamEngine
+import com.indstream.providers.abyss.AbyssProxy
+import com.indstream.util.HttpKit
+import com.indstream.util.PlaybackHeaders
+import com.indstream.catalog.ServerFarm
+import com.indstream.shared.StreamEngine
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test

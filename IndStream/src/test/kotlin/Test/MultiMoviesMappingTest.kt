@@ -1,8 +1,7 @@
 package Test
 
-import com.indstream.resolvers.gateway.MultiMoviesResolver
-
-import com.indstream.StreamEngine
+import com.indstream.providers.multimovies.MultiMoviesResolver
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

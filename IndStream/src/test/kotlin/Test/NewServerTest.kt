@@ -1,7 +1,7 @@
 package Test
 
-import com.indstream.ServerFarm
-import com.indstream.ServerSpec
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerSpec
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals

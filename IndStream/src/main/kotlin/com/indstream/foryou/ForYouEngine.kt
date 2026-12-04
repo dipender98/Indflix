@@ -2,7 +2,7 @@ package com.indstream.foryou
 
 import android.content.Context
 import com.indstream.Settings
-import com.indstream.TmdbService
+import com.indstream.catalog.TmdbService
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlinx.coroutines.CancellationException

@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.ManifestKit
+import com.indstream.util.ManifestKit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

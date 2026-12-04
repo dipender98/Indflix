@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.PlaybackHeaders
+import com.indstream.util.PlaybackHeaders
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

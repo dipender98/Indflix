@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.LinkNaming
+import com.indstream.util.LinkNaming
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

@@ -1,7 +1,7 @@
 package Test
 
-import com.indstream.Base64Kit
-import com.indstream.kit.FileHostKit
+import com.indstream.util.Base64Kit
+import com.indstream.util.FileHostKit
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
