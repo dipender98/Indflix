@@ -194,17 +194,31 @@ internal object FileHostKit {
     ): HostProbe? {
         val master = fetchText(url, null, timeoutSec, headers) ?: return null
         if (!master.contains("#EXTM3U", true)) return null
-        val first = master.lineSequence().map { it.trim() }
-            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return null
-        val childUrl = ManifestKit.resolveUrl(url, first)
-        val segment = if (master.contains("#EXT-X-STREAM-INF", true)) {
-            val child = fetchText(childUrl, null, timeoutSec, headers) ?: return null
-            val line = child.lineSequence().map { it.trim() }
-                .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return null
-            ManifestKit.resolveUrl(childUrl, line)
-        } else childUrl
-        if (!segmentPlayable(segment, headers)) return null
-        return HostProbe(master, ManifestKit.bestHeightOf(master, url), manifestAudioLabel(master))
+        val isMaster = master.contains("#EXT-X-STREAM-INF", true)
+        val variants = master.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .take(6)
+            .toList()
+        if (variants.isEmpty()) return null
+        if (!isMaster) {
+            val segment = ManifestKit.resolveUrl(url, variants.first())
+            return if (segmentPlayable(segment, headers)) {
+                HostProbe(master, ManifestKit.bestHeightOf(master, url), manifestAudioLabel(master))
+            } else {
+                null
+            }
+        }
+        for (variant in variants) {
+            val childUrl = ManifestKit.resolveUrl(url, variant)
+            val child = fetchText(childUrl, null, timeoutSec, headers) ?: continue
+            val segmentLine = child.lineSequence().map { it.trim() }
+                .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: continue
+            val segment = ManifestKit.resolveUrl(childUrl, segmentLine)
+            if (segmentPlayable(segment, headers)) {
+                return HostProbe(master, ManifestKit.bestHeightOf(master, url), manifestAudioLabel(master))
+            }
+        }
+        return null
     }
 
     private suspend fun segmentPlayable(url: String, headers: Map<String, String>): Boolean =
@@ -217,7 +231,9 @@ internal object FileHostKit {
                 )
                 if (response.code !in 200..299) return@runCatching false
                 val type = response.headers["Content-Type"].orEmpty().lowercase()
-                if (type.startsWith("image/") || type.contains("text/html") || type.contains("json")) {
+                if (type.startsWith("image/") || type.startsWith("font/") ||
+                    type.contains("text/html") || type.contains("json")
+                ) {
                     return@runCatching false
                 }
                 val head = response.body.byteStream().use { input ->
@@ -228,7 +244,14 @@ internal object FileHostKit {
                 val text = String(head, Charsets.ISO_8859_1)
                     .trimStart('\uFEFF', '\u0000', ' ', '\r', '\n', '\t')
                 text.isNotEmpty() && !text.startsWith("#EXTM3U") && !text.startsWith("<") &&
-                    !text.startsWith("{") && !text.startsWith("[")
+                    !text.startsWith("{") && !text.startsWith("[") &&
+                    !text.startsWith("wOF2") && !text.startsWith("wOFF") &&
+                    !text.startsWith("OTTO") && !text.startsWith("ttcf") &&
+                    !text.startsWith("var ") && !text.startsWith("const ") &&
+                    !text.startsWith("let ") && !text.startsWith("function") &&
+                    !text.startsWith("(function") && !text.startsWith("!function") &&
+                    !text.startsWith("import ") && !text.startsWith("/*") &&
+                    !text.startsWith("//")
             }.getOrDefault(false)
         } ?: false
 

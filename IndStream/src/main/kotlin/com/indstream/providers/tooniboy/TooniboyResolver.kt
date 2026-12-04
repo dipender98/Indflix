@@ -722,7 +722,11 @@ object TooniboyResolver : ProviderResolver {
         } ?: return false
         if (response.code !in 200..299) return false
         val type = response.headers["Content-Type"].orEmpty().lowercase()
-        if (type.startsWith("image/") || type.contains("text/html") || type.contains("json")) return false
+        if (type.startsWith("image/") || type.startsWith("font/") ||
+            type.contains("text/html") || type.contains("json")
+        ) {
+            return false
+        }
         val head = withTimeoutOrNull(4_000L) {
             runCatching {
                 response.body.byteStream().use { input ->
@@ -741,7 +745,14 @@ object TooniboyResolver : ProviderResolver {
             .trimStart('\uFEFF', '\u0000', ' ', '\r', '\n', '\t')
         if (text.isEmpty()) return false
         return !text.startsWith("#EXTM3U") && !text.startsWith("<") &&
-            !text.startsWith("{") && !text.startsWith("[")
+            !text.startsWith("{") && !text.startsWith("[") &&
+            !text.startsWith("wOF2") && !text.startsWith("wOFF") &&
+            !text.startsWith("OTTO") && !text.startsWith("ttcf") &&
+            !text.startsWith("var ") && !text.startsWith("const ") &&
+            !text.startsWith("let ") && !text.startsWith("function") &&
+            !text.startsWith("(function") && !text.startsWith("!function") &&
+            !text.startsWith("import ") && !text.startsWith("/*") &&
+            !text.startsWith("//")
     }
 
     private suspend fun fetchPage(url: String, headers: Map<String, String> = htmlHeaders(REFERER)): Page? =

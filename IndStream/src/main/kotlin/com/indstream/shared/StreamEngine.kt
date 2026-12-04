@@ -287,6 +287,7 @@ object StreamEngine {
         val resolvedAll = java.util.Collections.synchronizedList(mutableListOf<ResolvedEmit>())
         val floorDroppedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
         val emittedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        val emittedQualityKeys = HashSet<String>()
         val emitMutex = kotlinx.coroutines.sync.Mutex()
 
         suspend fun tryEmit(r: ResolvedEmit) {
@@ -296,16 +297,15 @@ object StreamEngine {
                 floorDroppedByServer.merge(raw.serverId, 1, Int::plus)
                 return
             }
+            val quality = r.fullHeight.takeIf { it > 0 }
+                ?: LinkNaming.qualityHeight(raw.mediaLabel, raw.serverName)
             emitMutex.withLock {
                 if (emitted.contains(raw.url)) return@withLock
-                emitted.add(raw.url)
                 emittedByServer.merge(raw.serverId, 1, Int::plus)
 
                 val linkHeaders = PlaybackHeaders.forStream(raw.referer, raw.extraHeaders)
 
                 val isAdaptive = raw.isM3u8
-                val quality = r.fullHeight.takeIf { it > 0 }
-                    ?: LinkNaming.qualityHeight(raw.mediaLabel, raw.serverName)
                 val linkType = if (raw.isDash) ExtractorLinkType.DASH
                 else if (isAdaptive) ExtractorLinkType.M3U8
                 else ExtractorLinkType.VIDEO
@@ -322,10 +322,14 @@ object StreamEngine {
                     listOf("" to raw.url)
                 }
                 val playUrls = HashSet<String>()
+                var emittedAny = false
                 variants.forEach { (lang, playUrl) ->
                     if (!playUrls.add(playUrl)) return@forEach
-                    emitted.add(playUrl)
                     val audioTag = lang.ifBlank { r.tagLabel }
+                    val qualityKey = quality.takeIf { it > 0 }?.let { "${raw.serverName}|$it|$audioTag" }
+                    if (qualityKey != null && !emittedQualityKeys.add(qualityKey)) return@forEach
+                    emitted.add(playUrl)
+                    emittedAny = true
                     val label = LinkNaming.displayName(
                         serverName = raw.serverName,
                         audioLabel = audioTag,
@@ -355,6 +359,7 @@ object StreamEngine {
                         this.headers = linkHeaders
                     })
                 }
+                if (emittedAny) emitted.add(raw.url)
             }
         }
 
@@ -416,10 +421,23 @@ object StreamEngine {
                             }
                         }
                         resolvedAll.add(r)
-                        tryEmit(r)
                 }
             }.awaitAll()
         }
+
+        val verifiedServers = resolvedAll
+            .filter { it.raw.verified && !it.imageOnly && passesQualityFloor(it.fullHeight) }
+            .mapTo(HashSet()) { it.raw.serverName }
+        val candidates = resolvedAll
+            .filter { it.raw.verified || it.raw.serverName !in verifiedServers }
+            .sortedWith(
+                compareByDescending<ResolvedEmit> { it.raw.verified }
+                    .thenBy { it.imageOnly }
+                    .thenByDescending { it.fullHeight }
+                    .thenBy { it.fetchMs ?: Long.MAX_VALUE }
+            )
+        for (r in candidates) tryEmit(r)
+
         val imageDropped = resolvedAll.count { it.imageOnly }
         if (imageDropped > 0) {
             Log.i("IndStream", "dropped $imageDropped image/ad HLS link(s)")

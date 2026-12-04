@@ -135,12 +135,19 @@ object MultiMoviesResolver : ProviderResolver {
                             withTimeoutOrNull(15_000L) {
                                 ResolveSupport.resolveOne(embedSpec, 0, null, type, season, episode, ServerIdType.TMDB)
                             }.orEmpty()
-                        }.getOrDefault(emptyList())
+                        }.getOrDefault(emptyList()).map {
+                            it.copy(
+                                serverId = spec.id,
+                                serverName = "${spec.name} ${FileHostKit.prettyHost(FileHostKit.hostOf(embed))}",
+                                mediaLabel = title,
+                            )
+                        }
                     }
                 }.awaitAll().flatten()
             }
             val out = resolved.map {
-                it.copy(serverId = spec.id, serverName = spec.name, mediaLabel = title)
+                if (it.serverName != spec.name) it.copy(mediaLabel = title)
+                else it.copy(serverId = spec.id, serverName = spec.name, mediaLabel = title)
             }.distinctBy { it.url }
             if (out.isNotEmpty()) return out.take(GatewayKit.MAX_FILE_LINKS)
         }
@@ -259,24 +266,80 @@ object MultiMoviesResolver : ProviderResolver {
         val page = fetchText(embed, referer) ?: ""
         if (!htmlLooksLikeChallenge(page)) collectCineverseLinks(page, links)
         if (links.isEmpty()) {
+            translateProxy(embed)?.let { proxy ->
+                val body = fetchText(proxy, referer) ?: ""
+                if (!htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
+            }
+        }
+        if (links.isEmpty()) {
             for (candidate in cineverseDownloadPages(title, year, type, season, episode)) {
-                val body = fetchText(candidate, referer) ?: continue
-                if (htmlLooksLikeChallenge(body)) continue
-                collectCineverseLinks(body, links)
+                val body = fetchText(candidate, referer) ?: ""
+                if (!htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
+                if (links.isNotEmpty()) break
+                translateProxy(candidate)?.let { proxy ->
+                    val proxied = fetchText(proxy, referer) ?: return@let
+                    if (!htmlLooksLikeChallenge(proxied)) collectCineverseLinks(proxied, links)
+                }
                 if (links.isNotEmpty()) break
             }
         }
         if (links.isEmpty()) return emptyList()
-        return links.mapNotNull { link -> resolveCineverseLink(spec, link, title) }
+        return coroutineScope {
+            links.map { link -> async { resolveCineverseLink(spec, link, title) } }.awaitAll().filterNotNull()
+        }
     }
 
     internal fun collectCineverseLinks(html: String, out: MutableSet<String>) {
+        val normalized = html.replace("&amp;", "&")
+        val text = buildString {
+            append(normalized)
+            Regex("""https?://translate\.google\.com/website\?[^"']*?[?&]u=([^&"']+)""", RegexOption.IGNORE_CASE)
+                .findAll(normalized)
+                .forEach { match ->
+                    runCatching { java.net.URLDecoder.decode(match.groupValues[1], "UTF-8") }
+                        .getOrNull()
+                        ?.takeIf { it.startsWith("http") }
+                        ?.let { append('\n').append(it) }
+                }
+        }
         Regex("""https?://(?:www\.)?hanerix\.com/f/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-            .findAll(html).forEach { out += "https://hanerix.com/e/${it.groupValues[1]}" }
+            .findAll(text).forEach { out += "https://hanerix.com/e/${it.groupValues[1]}" }
+        Regex("""https?://(?:www\.)?hanerix\.com/e/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+            .findAll(text).forEach { out += "https://hanerix.com/e/${it.groupValues[1]}" }
         Regex("""https?://(?:www\.)?(?:minochinos|callistanise)\.com/download/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-            .findAll(html).forEach { out += "https://minochinos.com/embed/${it.groupValues[1]}" }
+            .findAll(text).forEach { out += "https://minochinos.com/embed/${it.groupValues[1]}" }
+        Regex("""https?://(?:www\.)?(?:minochinos|callistanise)\.com/embed/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+            .findAll(text).forEach { out += "https://minochinos.com/embed/${it.groupValues[1]}" }
         Regex("""https?://(?:www\.)?(?:morencius|earnvids)\.[a-z]+/(?:v|embed)/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-            .findAll(html).forEach { out += it.value }
+            .findAll(text).forEach { out += it.value }
+        Regex("""proxy\.php\?[^"']+""", RegexOption.IGNORE_CASE).findAll(text).forEach { match ->
+            val params = match.value.substringAfter('?', "")
+                .split('&')
+                .mapNotNull {
+                    val key = it.substringBefore('=', "").trim().lowercase()
+                    val value = it.substringAfter('=', "").trim()
+                    if (key.isBlank() || value.isBlank()) null else key to value
+                }
+                .toMap()
+            val code = params["c"]?.takeIf { it.matches(Regex("""[A-Za-z0-9]+""")) } ?: return@forEach
+            when (params["p"]?.lowercase()) {
+                "streamhg" -> out += "https://hanerix.com/e/$code"
+                "earnvids", "minochinos" -> out += "https://minochinos.com/embed/$code"
+            }
+        }
+    }
+
+    internal fun translateProxy(url: String): String? {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+        val host = uri.host?.takeIf { it.contains('.') } ?: return null
+        val proxyHost = host.replace("-", "--").replace(".", "-") + ".translate.goog"
+        val path = buildString {
+            append(uri.rawPath?.takeIf { it.isNotBlank() } ?: "/")
+            if (!uri.rawQuery.isNullOrBlank()) append('?').append(uri.rawQuery)
+            append(if (uri.rawQuery.isNullOrBlank()) '?' else '&')
+            append("_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en")
+        }
+        return "https://$proxyHost$path"
     }
 
     internal fun cineverseDownloadPages(
@@ -308,9 +371,23 @@ object MultiMoviesResolver : ProviderResolver {
         link: String,
         title: String,
     ): RawStream? {
-        val body = fetchText(link, "https://rozgarlelo.modiplay.xyz/") ?: return null
+        val referer = "https://rozgarlelo.modiplay.xyz/"
+        var body = fetchText(link, referer)
+        if (body.isNullOrBlank() || htmlLooksLikeChallenge(body)) {
+            body = translateProxy(link)?.let { fetchText(it, referer) }
+        }
+        if (body.isNullOrBlank() || htmlLooksLikeChallenge(body)) return null
         val origin = PlaybackHeaders.originOf(link) ?: return null
-        val media = FileHostKit.packedHlsUrls(body, link).map { HostMedia(it, true) }
+        val media = FileHostKit.packedHlsUrls(body, link)
+            .sortedBy { url ->
+                when {
+                    url.contains("/hls2/", true) -> 0
+                    url.contains("/hls3/", true) -> 1
+                    url.contains("/hls4/", true) -> 2
+                    else -> 3
+                }
+            }
+            .map { HostMedia(it, true) }
         if (media.isEmpty()) return null
         val label = when {
             link.contains("hanerix", true) -> "StreamHG"
@@ -320,7 +397,7 @@ object MultiMoviesResolver : ProviderResolver {
         }
         val headers = PlaybackHeaders.forStream(link, mapOf("Referer" to link, "Origin" to origin))
         for (item in media) {
-            val probe = FileHostKit.probeHls(item.url, headers) ?: continue
+            val probe = FileHostKit.probeHls(item.url, headers, timeoutSec = 8) ?: continue
             if (probe.height in 1 until Config.MIN_HEIGHT) continue
             return RawStream(
                 serverId = spec.id,
