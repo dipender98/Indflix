@@ -70,7 +70,7 @@ object ServerFarm {
             supports4k = true,
         ),
         ServerSpec(
-            id = "tooniboy", name = "Tooniboy",
+            id = "tooniboy", name = "ToonStream",
             idType = ServerIdType.TMDB,
             movieUrl = "https://tooniboy.xyz/home",
             tvUrl = "https://tooniboy.xyz/home",

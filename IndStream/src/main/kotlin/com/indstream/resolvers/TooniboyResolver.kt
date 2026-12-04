@@ -1,6 +1,5 @@
 package com.indstream.resolvers
 import com.indstream.kit.AnimeKit
-import com.indstream.resolvers.GdMirrorResolver
 import com.indstream.kit.manifestAudioLabel
 
 import android.util.Log
@@ -16,6 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 import com.indstream.AbyssProxy
+import com.indstream.Base64Kit
 import com.indstream.CleanMissException
 import com.indstream.HttpKit
 import com.indstream.LinkNaming
@@ -25,14 +25,18 @@ import com.indstream.RawStream
 import com.indstream.ServerSpec
 import com.indstream.TitleMatch
 import com.indstream.TmdbService
+import com.indstream.kit.FileHostKit
+import com.indstream.kit.HostMedia
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 object TooniboyResolver : ProviderResolver {
 
     override val id = "tooniboy"
     override val needsEpisodeGuard = true
     override val missIsClean = true
-    override val stageLabel = "tooniboy mirrors hls"
-    override val missMessage = "tooniboy returned no streams (soft miss, no breaker trip)"
+    override val stageLabel = "toonstream mirrors hls"
+    override val missMessage = "toonstream returned no streams (soft miss, no breaker trip)"
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> =
         resolveFor(ctx.spec, ctx.tmdbId, ctx.type, ctx.season, ctx.episode)
 
@@ -52,8 +56,10 @@ object TooniboyResolver : ProviderResolver {
     private val MEDIA = Regex("""https?://[^"'\\\s<>]+\.(?:m3u8|mp4)(?:\?[^"'\\\s<>]*)?""", RegexOption.IGNORE_CASE)
     private val FILESFOREVER_SLUG = Regex("""filesforever\.[a-z]+/(?:embed|file)/([a-z0-9]+)""", RegexOption.IGNORE_CASE)
     private val NON_STREAM_EMBED = Regex("""youtube\.|youtu\.be|about:blank""", RegexOption.IGNORE_CASE)
+    private val GDM_SID = Regex("""id="gdmrfid"\s+value="([^"]+)"""")
 
     internal data class Card(val title: String, val url: String, val movie: Boolean)
+    internal data class Mirror(val name: String, val url: String)
     private data class Page(val text: String, val url: String)
     private data class Probe(val master: String, val height: Int, val label: String)
 
@@ -106,6 +112,7 @@ object TooniboyResolver : ProviderResolver {
                             if (System.currentTimeMillis() >= deadline) return@withPermit emptyList()
                             val timeout = when {
                                 priority >= 6 -> 8_000L
+                                priority <= 2 -> 30_000L
                                 priority == 4 -> 30_000L
                                 else -> 20_000L
                             }
@@ -132,11 +139,20 @@ object TooniboyResolver : ProviderResolver {
         title: String,
     ): List<RawStream> = when {
         embed.contains("vidmoly.", true) -> listOfNotNull(resolveVidmoly(spec, embed, title))
-        embed.contains("cloudy.upns.one", true) -> listOfNotNull(resolveCloudy(spec, embed, title))
+        embed.contains("cloudy.upns.", true) || embed.contains("vidc.upns.", true) ->
+            listOfNotNull(resolveCloudy(spec, embed, title))
         embed.contains("vidara.", true) -> listOfNotNull(resolveVidara(spec, embed, title))
         embed.contains("abyssplayer.", true) || embed.contains("abyss.to", true) ->
-            listOfNotNull(resolveAbyss(spec, embed, title))
+            resolveAbyss(spec, embed, title)
         embed.contains("ravok.", true) -> listOfNotNull(resolveRavok(spec, embed, title))
+        embed.contains("rubystm.", true) || embed.contains("nuvorel.", true) ->
+            resolveRuby(spec, embed, title)
+        embed.contains("blakiteapi.", true) -> resolveBlakite(spec, embed, title)
+        embed.contains("mixdrop.", true) -> resolveMixdrop(spec, embed, title)
+        embed.contains("dood.", true) || embed.contains("playmogo.", true) ->
+            resolveDood(spec, embed, title)
+        embed.contains("lulustream.", true) || embed.contains("lplaygo.", true) ||
+            embed.contains("streamhide.", true) -> resolvePacked(spec, embed, title)
         else -> {
             val slug = filesforeverSlug(embed)
             if (slug != null) resolveFilesforever(spec, slug, title)
@@ -208,12 +224,17 @@ object TooniboyResolver : ProviderResolver {
 
     internal fun embedPriority(url: String): Int = when {
         url.contains("vidmoly.", true) -> 0
-        url.contains("cloudy.upns.one", true) -> 1
+        url.contains("cloudy.upns.", true) || url.contains("vidc.upns.", true) -> 1
         filesforeverSlug(url) != null -> 2
         url.contains("vidara.", true) -> 3
         url.contains("abyssplayer.", true) || url.contains("abyss.to", true) -> 4
         url.contains("ravok.", true) -> 5
-        else -> 6
+        url.contains("rubystm.", true) || url.contains("nuvorel.", true) -> 6
+        url.contains("blakiteapi.", true) -> 7
+        url.contains("lulustream.", true) || url.contains("lplaygo.", true) -> 8
+        url.contains("mixdrop.", true) -> 9
+        url.contains("dood.", true) || url.contains("playmogo.", true) -> 10
+        else -> 11
     }
 
     private suspend fun resolveVidmoly(
@@ -257,11 +278,12 @@ object TooniboyResolver : ProviderResolver {
     ): RawStream? {
         val token = embed.substringAfter('#', "").trim()
         if (token.isBlank()) return null
-        val api = "$CLOUDY/api/public/resolve?file1=${URLEncoder.encode(token, "UTF-8")}"
+        val origin = PlaybackHeaders.originOf(embed) ?: CLOUDY
+        val api = "$origin/api/public/resolve?file1=${URLEncoder.encode(token, "UTF-8")}"
         val body = fetchText(api, REFERER, 8, jsonHeaders()) ?: return null
         val url = runCatching { JSONObject(body).optString("url") }.getOrNull()
             ?.takeIf { it.startsWith("http") } ?: return null
-        return streamFromDirect(spec, "$CLOUDY/", url, title, "Cloudy")
+        return streamFromDirect(spec, "$origin/", url, title, "Cloudy")
     }
 
     private suspend fun resolveVidara(
@@ -311,19 +333,19 @@ object TooniboyResolver : ProviderResolver {
         spec: ServerSpec,
         embed: String,
         title: String,
-    ): RawStream? {
-        val resolved = AbyssProxy.resolve(embed) ?: return null
-        return RawStream(
-            serverId = spec.id,
-            serverName = "${spec.name} Abyss",
-            url = resolved.url,
-            isM3u8 = false,
-            qualityHint = resolved.height,
-            audioLabel = "",
-            mediaLabel = title,
-            verified = true,
-        )
-    }
+    ): List<RawStream> =
+        AbyssProxy.resolveAll(embed).map { resolved ->
+            RawStream(
+                serverId = spec.id,
+                serverName = "${spec.name} Abyss",
+                url = resolved.url,
+                isM3u8 = false,
+                qualityHint = resolved.height,
+                audioLabel = resolved.audioLabel,
+                mediaLabel = title,
+                verified = true,
+            )
+        }
 
     private suspend fun resolveRavok(
         spec: ServerSpec,
@@ -341,16 +363,277 @@ object TooniboyResolver : ProviderResolver {
         spec: ServerSpec,
         slug: String,
         title: String,
-    ): List<RawStream> =
-        GdMirrorResolver.resolveFileHostSlug(spec, slug, title)
-            .map {
-                it.copy(
-                    requiresBridge = true,
-                    audioLabel = it.audioLabel.ifBlank {
-                        manifestAudioLabel(it.inlineManifest)
-                    },
-                )
+    ): List<RawStream> {
+        val page = fetchPage("https://filesforever.link/embed/$slug", htmlHeaders(REFERER))
+            ?: return emptyList()
+        val sid = GDM_SID.find(page.text)?.groupValues?.get(1) ?: slug
+        val origin = PlaybackHeaders.originOf(page.url) ?: return emptyList()
+        val helper = fetchPost(
+            "$origin/embedhelper2.php",
+            "$origin/",
+            10,
+            mapOf(
+                "sid" to sid,
+                "UserFavSite" to "",
+                "currentDomain" to origin.substringAfter("://"),
+            ),
+        ) ?: return emptyList()
+        val mirrors = parseMirrors(helper)
+        if (mirrors.isEmpty()) return emptyList()
+        return coroutineScope {
+            val gate = Semaphore(6)
+            mirrors.sortedBy { mirrorPriority(it.url) }.map { mirror ->
+                async {
+                    gate.withPermit {
+                        withTimeoutOrNull(12_000L) {
+                            runCatching { resolveMirror(spec, mirror, title) }.getOrDefault(emptyList())
+                        }.orEmpty()
+                    }
+                }
+            }.awaitAll().flatten()
+        }.distinctBy { it.url }
+    }
+
+    private fun mirrorPriority(url: String): Int = when {
+        url.contains("hanerix.", true) -> 0
+        url.contains("bysetayico.", true) -> 1
+        url.contains("morencius.", true) -> 2
+        url.contains("voe.", true) -> 3
+        url.contains("mixdrop.", true) -> 4
+        url.contains("dood.", true) -> 5
+        url.contains("lplaygo.", true) || url.contains("lulustream.", true) -> 6
+        else -> 7
+    }
+
+    internal fun parseMirrors(body: String): List<Mirror> {
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val sources = root.optJSONObject("sources") ?: return emptyList()
+        val mresult = runCatching {
+            JSONObject(String(Base64Kit.decode(root.optString("mresult")), Charsets.UTF_8))
+        }.getOrNull() ?: return emptyList()
+        val out = ArrayList<Mirror>(sources.length())
+        val keys = sources.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val entry = sources.optJSONObject(key) ?: continue
+            val code = mresult.optString(key).trim().takeIf { it.isNotEmpty() } ?: continue
+            val base = entry.optString("siteUrl").trim().takeIf { it.startsWith("http") } ?: continue
+            val name = entry.optString("friendlyName").ifBlank { key }
+            out += Mirror(FileHostKit.prettyHost(name), base + code)
+        }
+        return out
+    }
+
+    private suspend fun resolveMirror(
+        spec: ServerSpec,
+        mirror: Mirror,
+        title: String,
+    ): List<RawStream> {
+        val pageUrl = mirror.url
+        val host = FileHostKit.hostOf(pageUrl)
+        val origin = PlaybackHeaders.originOf(pageUrl) ?: return emptyList()
+        val referer = pageUrl
+        val headers = htmlHeaders(referer)
+        if (host.contains("byse")) {
+            val code = pageUrl.substringAfterLast('/').substringBefore('?').substringBefore('#')
+            val api = fetchText("$origin/api/videos/$code", referer, 10, headers) ?: return emptyList()
+            val media = FileHostKit.byseMedia(api) ?: return emptyList()
+            return media.mapNotNull { mediaStream(spec, mirror, it, referer, origin, title) }
+        }
+        val page = fetchPage(pageUrl, headers) ?: return emptyList()
+        if (page.text.contains("File is no longer available", true) ||
+            page.text.contains("File expired", true)
+        ) {
+            return emptyList()
+        }
+        val media = when {
+            host.contains("mixdrop") -> listOfNotNull(
+                FileHostKit.mixdropUrl(page.text)?.let { HostMedia(it, false) },
+            )
+            host.contains("dood") -> FileHostKit.doodMedia(page.text, page.url, headers)
+            else -> FileHostKit.packedHlsUrls(page.text, page.url).map { HostMedia(it, true) }
+                .ifEmpty {
+                    MEDIA.findAll(page.text.replace("\\/", "/"))
+                        .map { HostMedia(it.value, it.value.contains(".m3u8", true)) }
+                        .toList()
+                }
+        }
+        return media.mapNotNull { mediaStream(spec, mirror, it, referer, origin, title) }
+    }
+
+    private suspend fun mediaStream(
+        spec: ServerSpec,
+        mirror: Mirror,
+        media: HostMedia,
+        referer: String,
+        origin: String,
+        title: String,
+    ): RawStream? {
+        val headers = PlaybackHeaders.forStream(
+            referer,
+            mapOf("Referer" to referer, "Origin" to origin),
+        )
+        val probe = if (media.isM3u8) probeHls(media.url, headers)
+        else probeDirect(media.url, headers)
+        if (media.isM3u8 && probe == null) return null
+        val height = probe?.height?.takeIf { it > 0 } ?: media.height
+        if (height in 1..719) return null
+        return RawStream(
+            serverId = spec.id,
+            serverName = "${spec.name} ${mirror.name}",
+            url = media.url,
+            isM3u8 = media.isM3u8,
+            referer = referer,
+            qualityHint = height,
+            audioLabel = probe?.label.orEmpty(),
+            mediaLabel = title,
+            inlineManifest = probe?.master?.takeIf { it.isNotBlank() },
+            extraHeaders = headers,
+            verified = probe != null,
+            requiresBridge = media.isM3u8,
+        )
+    }
+
+    private suspend fun fetchPost(
+        url: String,
+        referer: String,
+        timeoutSec: Long,
+        fields: Map<String, String>,
+    ): String? = withTimeoutOrNull(timeoutSec * 1000L) {
+        runCatching {
+            val body = fields.entries.joinToString("&") { (key, value) ->
+                "${URLEncoder.encode(key, "UTF-8")}=${URLEncoder.encode(value, "UTF-8")}"
+            }.toRequestBody("application/x-www-form-urlencoded; charset=UTF-8".toMediaType())
+            app.post(
+                url,
+                timeout = timeoutSec,
+                headers = jsonHeaders() + ("Referer" to referer),
+                requestBody = body,
+            ).text
+        }.getOrNull()
+    }
+
+    private suspend fun resolveRuby(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): List<RawStream> {
+        val page = fetchPage(embed, htmlHeaders(REFERER)) ?: return emptyList()
+        val code = Regex("""/e/([A-Za-z0-9]{12})""").find(embed)?.groupValues?.get(1)
+            ?: Regex("""file_code["']?\s*(?:value=)?["']([A-Za-z0-9]{12})""")
+                .find(page.text)?.groupValues?.get(1)
+            ?: return emptyList()
+        val origin = PlaybackHeaders.originOf(page.url) ?: return emptyList()
+        val referer = page.url
+        val body = fetchPost(
+            "$origin/dl",
+            referer,
+            12,
+            mapOf(
+                "op" to "embed",
+                "file_code" to code,
+                "auto" to "1",
+                "referer" to REFERER,
+            ),
+        ) ?: return emptyList()
+        val master = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(body)?.groupValues?.get(1)
+            ?: Regex("""sources\s*:\s*\[\s*\{\s*file\s*:\s*["']([^"']+)["']""")
+                .find(body)?.groupValues?.get(1)
+            ?: return emptyList()
+        return listOfNotNull(
+            mediaStream(
+                spec,
+                Mirror("Ruby", embed),
+                HostMedia(master, true),
+                referer,
+                origin,
+                title,
+            ),
+        )
+    }
+
+    private suspend fun resolveBlakite(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): List<RawStream> {
+        val page = fetchPage(embed, htmlHeaders(REFERER)) ?: return emptyList()
+        val cfgText = Regex("""window\.CFG=(\{[\s\S]*?\});""").find(page.text)?.groupValues?.get(1)
+            ?: return emptyList()
+        val cfg = runCatching { JSONObject(cfgText) }.getOrNull() ?: return emptyList()
+        val dataId = cfg.optString("dataId").trim().takeIf { it.isNotEmpty() } ?: return emptyList()
+        val format = cfg.optString("format").uppercase()
+        val referer = page.url
+        val origin = PlaybackHeaders.originOf(referer) ?: return emptyList()
+        val base = "https://hugh.cdn.rumble.cloud/video/"
+        return coroutineScope {
+            listOf(1080 to "haa", 720 to "gaa").map { (height, code) ->
+                async {
+                    val url = if (format == "M3U8") {
+                        "$base$dataId.$code.tar?r_file=chunklist.m3u8&r_type=application%2Fvnd.apple.mpegurl"
+                    } else {
+                        "$base$dataId.$code.mp4"
+                    }
+                    mediaStream(
+                        spec,
+                        Mirror("Blakite", referer),
+                        HostMedia(url, format == "M3U8", height),
+                        referer,
+                        origin,
+                        title,
+                    )
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private suspend fun resolveMixdrop(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): List<RawStream> {
+        val page = fetchPage(embed, htmlHeaders(REFERER)) ?: return emptyList()
+        val url = FileHostKit.mixdropUrl(page.text) ?: return emptyList()
+        val referer = page.url
+        val origin = PlaybackHeaders.originOf(referer) ?: return emptyList()
+        return listOfNotNull(
+            mediaStream(spec, Mirror("MixDrop", referer), HostMedia(url, false), referer, origin, title),
+        )
+    }
+
+    private suspend fun resolveDood(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): List<RawStream> {
+        val page = fetchPage(embed, htmlHeaders(REFERER)) ?: return emptyList()
+        val referer = page.url
+        val origin = PlaybackHeaders.originOf(referer) ?: return emptyList()
+        val media = FileHostKit.doodMedia(page.text, referer, htmlHeaders(referer))
+        return media.mapNotNull { mediaStream(spec, Mirror("DoodStream", referer), it, referer, origin, title) }
+    }
+
+    private suspend fun resolvePacked(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+    ): List<RawStream> {
+        val page = fetchPage(embed, htmlHeaders(REFERER)) ?: return emptyList()
+        val referer = page.url
+        val origin = PlaybackHeaders.originOf(referer) ?: return emptyList()
+        val name = when {
+            embed.contains("lplaygo", true) || embed.contains("lulustream", true) -> "LuluStream"
+            embed.contains("streamhide", true) -> "StreamHide"
+            else -> FileHostKit.prettyHost(FileHostKit.hostOf(embed))
+        }
+        val media = FileHostKit.packedHlsUrls(page.text, page.url).map { HostMedia(it, true) }
+            .ifEmpty {
+                MEDIA.findAll(page.text.replace("\\/", "/"))
+                    .map { HostMedia(it.value, it.value.contains(".m3u8", true)) }
+                    .toList()
             }
+        return media.mapNotNull { mediaStream(spec, Mirror(name, referer), it, referer, origin, title) }
+    }
 
     private suspend fun resolveGeneric(
         spec: ServerSpec,

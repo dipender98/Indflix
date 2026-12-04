@@ -14,6 +14,9 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -31,8 +34,17 @@ object AbyssProxy {
     private const val REFERER = "https://abyssplayer.com/"
     private const val ORIGIN = "https://abyssplayer.com"
     private val DATAS = Regex("""(?:const|let|var)\s+datas\s*=\s*(["'])(.*?)\1""", RegexOption.DOT_MATCHES_ALL)
+    private val LANGUAGES = Regex(
+        """\b(Hindi|English|Tamil|Telugu|Malayalam|Kannada|Bengali|Marathi|Punjabi|Gujarati|Urdu|Japanese|Korean|Chinese|Spanish|French|Arabic)\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
-    data class Stream(val url: String, val height: Int)
+    data class Stream(
+        val url: String,
+        val height: Int,
+        val codec: String = "",
+        val audioLabel: String = "",
+    )
 
     internal data class Source(
         val height: Int,
@@ -43,13 +55,14 @@ object AbyssProxy {
         val md5Id: Long,
         val referer: String = REFERER,
         val origin: String = ORIGIN,
+        val audioLabel: String = "",
     ) {
-        val key: String = "$md5Id|$domain|$resId|$size|$codec|$referer|$origin"
+        val key: String = "$md5Id|$domain|$resId|$size|$codec|$referer|$origin|$audioLabel"
     }
 
     private val sources = ConcurrentHashMap<String, Source>()
-    private val resolved = object : LinkedHashMap<String, Stream>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Stream>?): Boolean =
+    private val resolved = object : LinkedHashMap<String, List<Stream>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Stream>>?): Boolean =
             size > MAX_RESOLVED
     }
     private val cache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
@@ -73,24 +86,40 @@ object AbyssProxy {
             .build()
     }
 
-    suspend fun resolve(embedUrl: String): Stream? = withContext(Dispatchers.IO) {
+    suspend fun resolveAll(embedUrl: String): List<Stream> = withContext(Dispatchers.IO) {
         synchronized(cacheLock) { resolved[embedUrl] }?.let { return@withContext it }
-        val encrypted = listOf(pageHeaders(), pageHeaders(embedUrl)).firstNotNullOfOrNull { headers ->
-            fetchPage(embedUrl, headers)?.let { DATAS.find(it)?.groupValues?.get(2) }
-        } ?: return@withContext null
-        val source = parseDatas(encrypted) ?: return@withContext null
-        val playable = when {
-            probeChunk(source) -> source
-            else -> {
-                val embedOrigin = PlaybackHeaders.originOf(embedUrl) ?: ORIGIN
-                val alt = source.copy(referer = "$embedOrigin/", origin = embedOrigin)
-                alt.takeIf { it != source && probeChunk(it) } ?: return@withContext null
-            }
+        val page = listOf(pageHeaders(), pageHeaders(embedUrl)).firstNotNullOfOrNull { headers ->
+            fetchPage(embedUrl, headers)
+        } ?: return@withContext emptyList()
+        val encrypted = DATAS.find(page)?.groupValues?.get(2) ?: return@withContext emptyList()
+        val titleAudio = audioFromPageTitle(page)
+        val candidates = parseSources(encrypted).map {
+            if (it.audioLabel.isBlank()) it.copy(audioLabel = titleAudio) else it
         }
-        val local = register(playable) ?: return@withContext null
-        Stream(local, playable.height).also { stream ->
-            synchronized(cacheLock) { resolved[embedUrl] = stream }
+        if (candidates.isEmpty()) return@withContext emptyList()
+        val embedOrigin = PlaybackHeaders.originOf(embedUrl)
+        val playable = coroutineScope {
+            candidates.map { source ->
+                async { probeWithFallback(source, embedOrigin) }
+            }.awaitAll()
         }
+        val out = playable.mapNotNull { source ->
+            source ?: return@mapNotNull null
+            val local = register(source) ?: return@mapNotNull null
+            Stream(local, source.height, source.codec, source.audioLabel)
+        }
+        if (out.isNotEmpty()) synchronized(cacheLock) { resolved[embedUrl] = out }
+        out
+    }
+
+    suspend fun resolve(embedUrl: String): Stream? =
+        resolveAll(embedUrl).maxByOrNull { it.height }
+
+    private suspend fun probeWithFallback(source: Source, embedOrigin: String?): Source? {
+        if (probeChunk(source)) return source
+        val origin = embedOrigin ?: return null
+        val alt = source.copy(referer = "$origin/", origin = origin)
+        return alt.takeIf { it != source && probeChunk(it) }
     }
 
     private suspend fun fetchPage(url: String, headers: Map<String, String>): String? =
@@ -98,7 +127,7 @@ object AbyssProxy {
             runCatching { app.get(url, timeout = 15, headers = headers).text }.getOrNull()
         }
 
-    internal fun parseDatas(encoded: String): Source? = runCatching {
+    internal fun parseSources(encoded: String): List<Source> = runCatching {
         val root = JSONObject(String(Base64Kit.decode(encoded), StandardCharsets.ISO_8859_1))
         val slug = root.getString("slug")
         val md5Id = root.getLong("md5_id")
@@ -110,9 +139,9 @@ object AbyssProxy {
         val domains = mp4.getJSONArray("domains").let { array ->
             (0 until array.length()).map { array.getString(it) }
         }
-        if (domains.isEmpty()) return null
+        if (domains.isEmpty()) return emptyList()
         val entries = mp4.getJSONArray("sources")
-        var best: Source? = null
+        val byHeight = LinkedHashMap<Int, Source>()
         for (i in 0 until entries.length()) {
             val entry = entries.optJSONObject(i) ?: continue
             if (!entry.optBoolean("status", true)) continue
@@ -127,11 +156,30 @@ object AbyssProxy {
             val sub = entry.optString("sub")
             val domain = domains.firstOrNull { sub.isNotBlank() && it.contains(sub, ignoreCase = true) }
                 ?: domains[(size % domains.size).toInt()]
-            val source = Source(height, resId, size, codec, domain, md5Id)
-            if (best == null || better(source, best)) best = source
+            val audio = listOf("audio", "lang", "language", "audio_lang", "audio_language")
+                .firstNotNullOfOrNull { name ->
+                    (entry.opt(name) as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 24 }
+                }
+                .orEmpty()
+            val source = Source(height, resId, size, codec, domain, md5Id, audioLabel = audio)
+            val current = byHeight[height]
+            if (current == null || better(source, current)) byHeight[height] = source
         }
-        best
-    }.getOrNull()
+        byHeight.values.sortedByDescending { it.height }
+    }.getOrDefault(emptyList())
+
+    private fun audioFromPageTitle(page: String): String {
+        val title = Regex("""<title[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
+            .find(page)?.groupValues?.get(1).orEmpty()
+        if (!Regex("""\b(dub|dubbed|dual|multi[\s-]?audio|audio)\b""", RegexOption.IGNORE_CASE).containsMatchIn(title)) {
+            return ""
+        }
+        return LANGUAGES.findAll(title)
+            .map { it.value.lowercase().replaceFirstChar { c -> c.uppercase() } }
+            .distinct()
+            .take(3)
+            .joinToString(", ")
+    }
 
     private fun better(candidate: Source, current: Source): Boolean =
         when {

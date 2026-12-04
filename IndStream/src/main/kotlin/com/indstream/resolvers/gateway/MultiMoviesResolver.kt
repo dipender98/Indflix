@@ -2,11 +2,14 @@ package com.indstream.resolvers.gateway
 
 import com.indstream.CleanMissException
 import com.indstream.Domains
+import com.indstream.PlaybackHeaders
 import com.indstream.RawStream
 import com.indstream.ServerFarm
 import com.indstream.ServerIdType
 import com.indstream.ServerSpec
+import com.indstream.kit.FileHostKit
 import com.indstream.kit.GatewayKit
+import com.indstream.kit.HostMedia
 import com.indstream.kit.catching
 import com.indstream.kit.fetchText
 import com.indstream.kit.heightHintOf
@@ -108,6 +111,12 @@ object MultiMoviesResolver : ProviderResolver {
                                     ),
                                 )
                             }.getOrDefault(emptyList())
+                            "cineverse" -> runCatching {
+                                resolveCineverse(
+                                    spec.copy(recordHealth = false), embed, title, year,
+                                    type, season, episode,
+                                )
+                            }.getOrDefault(emptyList())
                             else -> emptyList()
                         }
                         if (custom.isNotEmpty()) return@async custom
@@ -189,6 +198,7 @@ object MultiMoviesResolver : ProviderResolver {
         url.contains("vidout.pages.dev", ignoreCase = true) -> "vidout"
         url.contains("iqsmartgames", ignoreCase = true) ||
             url.contains("streams.iqsmartgames.com", ignoreCase = true) -> "gdmirror"
+        url.contains("modiplay", ignoreCase = true) -> "cineverse"
         else -> null
     }
 
@@ -231,6 +241,101 @@ object MultiMoviesResolver : ProviderResolver {
                 extraHeaders = mapOf("Referer" to "https://vidout.pages.dev/"),
             )
         }
+    }
+
+    internal suspend fun resolveCineverse(
+        spec: ServerSpec,
+        embed: String,
+        title: String,
+        year: String?,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> {
+        val referer = "https://rozgarlelo.modiplay.xyz/"
+        val links = LinkedHashSet<String>()
+        val page = fetchText(embed, referer) ?: ""
+        if (!htmlLooksLikeChallenge(page)) collectCineverseLinks(page, links)
+        if (links.isEmpty()) {
+            for (candidate in cineverseDownloadPages(title, year, type, season, episode)) {
+                val body = fetchText(candidate, referer) ?: continue
+                if (htmlLooksLikeChallenge(body)) continue
+                collectCineverseLinks(body, links)
+                if (links.isNotEmpty()) break
+            }
+        }
+        if (links.isEmpty()) return emptyList()
+        return links.mapNotNull { link -> resolveCineverseLink(spec, link, title) }
+    }
+
+    internal fun collectCineverseLinks(html: String, out: MutableSet<String>) {
+        Regex("""https?://(?:www\.)?hanerix\.com/f/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+            .findAll(html).forEach { out += "https://hanerix.com/e/${it.groupValues[1]}" }
+        Regex("""https?://(?:www\.)?(?:minochinos|callistanise)\.com/download/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+            .findAll(html).forEach { out += "https://minochinos.com/embed/${it.groupValues[1]}" }
+        Regex("""https?://(?:www\.)?(?:morencius|earnvids)\.[a-z]+/(?:v|embed)/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+            .findAll(html).forEach { out += it.value }
+    }
+
+    internal fun cineverseDownloadPages(
+        title: String,
+        year: String?,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<String> {
+        val slug = title.lowercase().replace(Regex("""[^a-z0-9]+"""), "-").trim('-')
+        if (slug.isBlank()) return emptyList()
+        val base = "https://rozgarlelo.modiplay.xyz/download/$slug"
+        val releaseYear = year?.take(4)?.toIntOrNull() ?: 0
+        if (type == "movie") {
+            return if (releaseYear > 0) listOf(base, "$base-$releaseYear") else listOf(base)
+        }
+        val s = season.coerceAtLeast(1)
+        val e = episode.coerceAtLeast(1)
+        return listOf(
+            "$base-s%02de%02d".format(s, e),
+            "$base-s%de%d".format(s, e),
+            "$base-s%02de%d".format(s, e),
+            "$base-s%de%02d".format(s, e),
+        ).distinct()
+    }
+
+    private suspend fun resolveCineverseLink(
+        spec: ServerSpec,
+        link: String,
+        title: String,
+    ): RawStream? {
+        val body = fetchText(link, "https://rozgarlelo.modiplay.xyz/") ?: return null
+        val origin = PlaybackHeaders.originOf(link) ?: return null
+        val media = FileHostKit.packedHlsUrls(body, link).map { HostMedia(it, true) }
+        if (media.isEmpty()) return null
+        val label = when {
+            link.contains("hanerix", true) -> "StreamHG"
+            link.contains("minochinos", true) || link.contains("callistanise", true) ||
+                link.contains("morencius", true) || link.contains("earnvids", true) -> "EarnVids"
+            else -> FileHostKit.prettyHost(FileHostKit.hostOf(link))
+        }
+        val headers = PlaybackHeaders.forStream(link, mapOf("Referer" to link, "Origin" to origin))
+        for (item in media) {
+            val probe = FileHostKit.probeHls(item.url, headers) ?: continue
+            if (probe.height in 1..719) continue
+            return RawStream(
+                serverId = spec.id,
+                serverName = "${spec.name} $label",
+                url = item.url,
+                isM3u8 = true,
+                referer = link,
+                qualityHint = probe.height,
+                audioLabel = probe.audioLabel,
+                mediaLabel = title,
+                inlineManifest = probe.master,
+                extraHeaders = headers,
+                verified = true,
+                requiresBridge = true,
+            )
+        }
+        return null
     }
 
     private val MULTIMOVIES_EMBED_RE =

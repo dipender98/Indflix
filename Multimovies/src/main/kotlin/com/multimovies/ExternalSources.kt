@@ -835,6 +835,7 @@ object ModiplayExtractor {
                 mapOf("User-Agent" to UA, "Referer" to pageUrl),
                 6_000L,
             ) ?: return emptyList()
+            val fileHosts = cineverseFileHostSources(html, current, pageUrl)
             val frame = Regex(
                 """<iframe[^>]+src=["']([^"']*proxy\.php[^"']*)["']""",
                 RegexOption.IGNORE_CASE,
@@ -842,16 +843,68 @@ object ModiplayExtractor {
             if (frame != null) {
                 val resolved = proxyStreams(MultiSourcePuller.resolveRelative(current, frame), current)
                 if (resolved.isNotEmpty()) {
-                    return resolved.map { VidemSource("Cineverse", it, "", true, mapOf("Referer" to current)) }
+                    return (fileHosts + resolved.map {
+                        VidemSource("Cineverse", it, "", true, mapOf("Referer" to current))
+                    }).distinctBy { it.url }
                 }
             }
             val streams = parseModiplayStreams(html, current)
-            if (streams.isNotEmpty()) {
-                return streams.map { VidemSource("Cineverse", it, "", true, mapOf("Referer" to current)) }
+            if (streams.isNotEmpty() || fileHosts.isNotEmpty()) {
+                return (fileHosts + streams.map {
+                    VidemSource("Cineverse", it, "", true, mapOf("Referer" to current))
+                }).distinctBy { it.url }
             }
             current = frame?.let { MultiSourcePuller.resolveRelative(current, it) } ?: return emptyList()
         }
         return emptyList()
+    }
+
+    private suspend fun cineverseFileHostSources(
+        html: String,
+        pageUrl: String,
+        referer: String,
+    ): List<VidemSource> {
+        val links = LinkedHashSet<String>()
+        collectFileHostLinks(html, links)
+        if (links.isEmpty()) {
+            val downloadPath = Regex(
+                """href=["']([^"']*/download/[^"']+)["']""",
+                RegexOption.IGNORE_CASE,
+            ).find(html)?.groupValues?.get(1)
+            if (downloadPath != null) {
+                val downloadUrl = MultiSourcePuller.resolveRelative(pageUrl, downloadPath)
+                val downloadHtml = HttpKit.get(
+                    downloadUrl,
+                    mapOf("User-Agent" to UA, "Referer" to referer),
+                    6_000L,
+                )
+                if (downloadHtml != null) collectFileHostLinks(downloadHtml, links)
+            }
+        }
+        val out = mutableListOf<VidemSource>()
+        for (link in links) {
+            val body = HttpKit.get(link, mapOf("User-Agent" to UA, "Referer" to referer), 6_000L)
+                ?: continue
+            val name = if (link.contains("hanerix.com", ignoreCase = true)) "StreamHG" else "EarnVids"
+            val origin = Regex("""^https?://[^/]+""").find(link)?.value.orEmpty()
+            for (url in GdMirrorProtocol.extractHls(body, link)) {
+                out += VidemSource(name, url, "", true, mapOf("Referer" to link, "Origin" to origin))
+            }
+        }
+        return out.distinctBy { it.url }
+    }
+
+    internal fun collectFileHostLinks(html: String, out: MutableSet<String>) {
+        Regex("""https?://(?:www\.)?hanerix\.com/f/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+            .findAll(html).forEach { out += "https://hanerix.com/e/${it.groupValues[1]}" }
+        Regex(
+            """https?://(?:www\.)?(?:minochinos|callistanise)\.com/download/([A-Za-z0-9]+)""",
+            RegexOption.IGNORE_CASE,
+        ).findAll(html).forEach { out += "https://minochinos.com/embed/${it.groupValues[1]}" }
+        Regex(
+            """https?://(?:www\.)?(?:morencius|earnvids)\.[a-z]+/(?:v|embed)/([A-Za-z0-9]+)""",
+            RegexOption.IGNORE_CASE,
+        ).findAll(html).forEach { out += it.value }
     }
 
     private suspend fun proxyStreams(proxyUrl: String, referer: String): List<String> {
