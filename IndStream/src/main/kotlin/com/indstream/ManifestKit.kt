@@ -39,6 +39,62 @@ object ManifestKit {
     private val DIGITS_RE = Regex("""\d+""")
     private val URL_HEIGHT_RE = Regex("""(?<!\d)(\d{3,4})p(?!\d)""", RegexOption.IGNORE_CASE)
 
+    private val HLS_RESOLUTION = Regex("""RESOLUTION=(\d+x\d+)""", RegexOption.IGNORE_CASE)
+    private val HLS_BANDWIDTH = Regex("""BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
+
+    fun dedupeHlsMaster(text: String): String {
+        if (!text.contains("#EXT-X-STREAM-INF", true)) return text
+        val lines = text.lines()
+        data class Variant(val start: Int, val end: Int, val key: String, val bandwidth: Long)
+
+        val variants = ArrayList<Variant>()
+        var i = 0
+        while (i < lines.size) {
+            val trimmed = lines[i].trim()
+            if (trimmed.startsWith("#EXT-X-STREAM-INF", true)) {
+                var j = i + 1
+                while (j < lines.size && (lines[j].isBlank() || lines[j].trimStart().startsWith("#"))) j++
+                if (j < lines.size) {
+                    val key = HLS_RESOLUTION.find(trimmed)?.groupValues?.get(1)
+                        ?: lines[j].trim()
+                    val bandwidth = HLS_BANDWIDTH.find(trimmed)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+                    variants += Variant(i, j, key, bandwidth)
+                    i = j + 1
+                    continue
+                }
+            }
+            i++
+        }
+        if (variants.isEmpty()) return text
+
+        val best = HashMap<String, Variant>()
+        for (variant in variants) {
+            val current = best[variant.key]
+            if (current == null || variant.bandwidth > current.bandwidth) best[variant.key] = variant
+        }
+        val keep = best.values.map { it.start to it.end }.toHashSet()
+        val out = ArrayList<String>(lines.size)
+        i = 0
+        while (i < lines.size) {
+            val trimmed = lines[i].trim()
+            if (trimmed.startsWith("#EXT-X-I-FRAME-STREAM-INF", true)) {
+                i++
+                continue
+            }
+            val variant = variants.firstOrNull { it.start == i }
+            if (variant != null) {
+                if ((variant.start to variant.end) in keep) {
+                    for (k in variant.start..variant.end) out += lines[k]
+                }
+                i = variant.end + 1
+            } else {
+                out += lines[i]
+                i++
+            }
+        }
+        return out.joinToString("\n")
+    }
+
     fun resolveUrl(base: String, path: String): String {
         if (path.startsWith("http", ignoreCase = true)) return path
         if (path.startsWith("//")) return "https:$path"

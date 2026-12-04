@@ -844,14 +844,14 @@ object ModiplayExtractor {
                 val resolved = proxyStreams(MultiSourcePuller.resolveRelative(current, frame), current)
                 if (resolved.isNotEmpty()) {
                     return (fileHosts + resolved.map {
-                        VidemSource("Cineverse", it, "", true, mapOf("Referer" to current))
+                        VidemSource("Multimovies", it, "", true, mapOf("Referer" to current))
                     }).distinctBy { it.url }
                 }
             }
             val streams = parseModiplayStreams(html, current)
             if (streams.isNotEmpty() || fileHosts.isNotEmpty()) {
                 return (fileHosts + streams.map {
-                    VidemSource("Cineverse", it, "", true, mapOf("Referer" to current))
+                    VidemSource("Multimovies", it, "", true, mapOf("Referer" to current))
                 }).distinctBy { it.url }
             }
             current = frame?.let { MultiSourcePuller.resolveRelative(current, it) } ?: return emptyList()

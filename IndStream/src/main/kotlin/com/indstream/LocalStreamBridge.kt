@@ -287,7 +287,7 @@ object LocalStreamBridge {
         headers: Map<String, String>,
         xorKey: ByteArray?,
     ): String =
-        text.lineSequence().joinToString("\n") { raw ->
+        ManifestKit.dedupeHlsMaster(text).lineSequence().joinToString("\n") { raw ->
             val line = raw.trimEnd('\r')
             val trimmed = line.trim()
             when {

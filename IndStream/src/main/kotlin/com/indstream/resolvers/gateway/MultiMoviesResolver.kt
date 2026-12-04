@@ -322,7 +322,7 @@ object MultiMoviesResolver : ProviderResolver {
             if (probe.height in 1..719) continue
             return RawStream(
                 serverId = spec.id,
-                serverName = "${spec.name} $label",
+                serverName = "Multimovies $label",
                 url = item.url,
                 isM3u8 = true,
                 referer = link,
