@@ -213,7 +213,7 @@ object StreamEngine {
                                 }
                             }
                         }
-                        if (dual && streams.isEmpty() && crashed == null && !cleanMiss) {
+                        if (dual && outcome != null && streams.isEmpty() && crashed == null && !cleanMiss) {
                             Log.w("IndStream", "${spec.id}: no streams (recording failure)")
                             if (spec.recordHealth) HealthMonitor.recordFailure(spec.id)
                         }
@@ -308,6 +308,8 @@ object StreamEngine {
             }
             val quality = r.fullHeight.takeIf { it > 0 }
                 ?: LinkNaming.qualityHeight(raw.mediaLabel, raw.serverName)
+                    .takeIf { it > 0 }
+                ?: ManifestKit.resolutionFromUrl(raw.url)
             emitMutex.withLock {
                 if (emitted.contains(raw.url)) return@withLock
                 emittedByServer.merge(raw.serverId, 1, Int::plus)
@@ -436,7 +438,7 @@ object StreamEngine {
                                     val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
                                     if (fromUrl > 0) fromUrl else -1
                                 }
-                                val tag = raw.audioLabel
+                                val tag = raw.audioLabel.ifBlank { LinkNaming.languageLabel(raw.mediaLabel) }
                                 ResolvedEmit(raw, h, tag, fetchMs)
                             }
                             else -> {
@@ -447,10 +449,13 @@ object StreamEngine {
                                     val h = ManifestKit.bestHeightOf(inline, raw.url).takeIf { it > 0 } ?: 0
                                     if (h > 0) fullHeight = h
                                 }
+                                val tagLabel = raw.audioLabel.ifBlank {
+                                    manifestAudioLabel(inline).ifBlank { LinkNaming.languageLabel(raw.mediaLabel) }
+                                }
                                 ResolvedEmit(
                                     raw = raw,
                                     fullHeight = fullHeight,
-                                    tagLabel = raw.audioLabel,
+                                    tagLabel = tagLabel,
                                     qualityHeights = ManifestKit.availableHeights(inline),
                                     audioLanguages = ManifestLanguageProxy.declaredLanguages(inline.orEmpty()),
                                 )

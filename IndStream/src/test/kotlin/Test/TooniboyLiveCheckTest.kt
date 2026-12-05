@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.providers.abyss.AbyssProxy
+import com.indstream.util.AbyssProxy
 import com.indstream.util.HttpKit
 import com.indstream.util.PlaybackHeaders
 import com.indstream.catalog.ServerFarm

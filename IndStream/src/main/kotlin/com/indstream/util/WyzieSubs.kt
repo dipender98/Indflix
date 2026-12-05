@@ -26,7 +26,7 @@ object WyzieSubs {
     internal const val MAX_PER_LANG = 5
 
     private data class GroupResult(
-        val tracks: List<SubtilesProvider.SubTrack>,
+        val tracks: List<SubtitlesProvider.SubTrack>,
         val failure: String?,
         val blank: Boolean,
     )
@@ -80,7 +80,7 @@ object WyzieSubs {
         return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
     }
 
-    internal fun parse(text: String, wantCodes: Set<String>): List<SubtilesProvider.SubTrack> {
+    internal fun parse(text: String, wantCodes: Set<String>): List<SubtitlesProvider.SubTrack> {
         val arr = runCatching {
             val t = text.trim()
             when {
@@ -94,7 +94,7 @@ object WyzieSubs {
         }.getOrNull() ?: return emptyList()
         val perLang = HashMap<String, Int>()
         val seenUrls = HashSet<String>()
-        val out = mutableListOf<SubtilesProvider.SubTrack>()
+        val out = mutableListOf<SubtitlesProvider.SubTrack>()
         for (i in 0 until arr.length()) {
             val s = arr.optJSONObject(i) ?: continue
             val url = s.optString("url").takeIf { it.startsWith("http") && seenUrls.add(it) }
@@ -103,11 +103,11 @@ object WyzieSubs {
             if (raw.isBlank()) continue
             val canon = LinkNaming.canonicalSubtitleName(raw)
             val code = raw.lowercase()
-            val code1 = SubtilesProvider.codeForLang(canon) ?: code.take(2)
+            val code1 = SubtitlesProvider.codeForLang(canon) ?: code.take(2)
             if (code1 !in wantCodes && code !in wantCodes && canon.lowercase() !in wantCodes) continue
             if ((perLang[canon] ?: 0) >= MAX_PER_LANG) continue
             perLang[canon] = (perLang[canon] ?: 0) + 1
-            out.add(SubtilesProvider.SubTrack(canon, url, LinkNaming.subtitleMenuName(canon, raw)))
+            out.add(SubtitlesProvider.SubTrack(canon, url, LinkNaming.subtitleMenuName(canon, raw)))
         }
         return out
     }
@@ -155,9 +155,9 @@ object WyzieSubs {
         onTrack: suspend (SubtitleFile) -> Unit,
     ): Int {
         if (desired.isEmpty()) return 0
-        val codes = SubtilesProvider.codesFromLangs(desired)
+        val codes = SubtitlesProvider.codesFromLangs(desired)
         if (codes.isEmpty()) return 0
-        val groups = SubtilesProvider.groupRequests(codes)
+        val groups = SubtitlesProvider.groupRequests(codes)
         if (groups.isEmpty()) return 0
         val deadline = System.currentTimeMillis() + FETCH_BUDGET_MS
         val masked = apiKey.trim()

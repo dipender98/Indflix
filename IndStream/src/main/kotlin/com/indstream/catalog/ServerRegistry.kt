@@ -147,16 +147,6 @@ object ServerFarm {
             supports4k = true, fallbackId = "vidrift",
         ),
         ServerSpec(
-            id = "movy", name = "Movy",
-            idType = ServerIdType.TMDB,
-            movieUrl = "https://api.wecollege.net/seed?mediaId={id}",
-            tvUrl = "https://api.wecollege.net/seed?mediaId={id}",
-            referer = "https://www.movy.sx/",
-            hasSubtitles = true, timeoutSec = 25,
-            speed = ServerSpeed.FAST,
-            supports4k = true,
-        ),
-        ServerSpec(
             id = "4khdhub", name = "4KHDHub",
             idType = ServerIdType.TMDB,
             movieUrl = "https://4khdhub.one/?s={id}",

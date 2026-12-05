@@ -1,6 +1,6 @@
 package Test
 
-import com.indstream.providers.abyss.AbyssProxy
+import com.indstream.util.AbyssProxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

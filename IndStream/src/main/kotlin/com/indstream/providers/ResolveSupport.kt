@@ -34,21 +34,20 @@ internal object ResolveSupport {
         val referer = spec.referer ?: embedUrl.substringBefore("?")
 
         if (spec.animeOnly && !isAnimationTitle(tmdbId, type)) {
-            Reporting.failServer(spec, "not an animation title (soft miss, no breaker trip)", isCleanMiss = true)
-            return emptyList()
+            throw CleanMissException("not an animation title (soft miss, no breaker trip)")
         }
 
         val resolver = ResolverRegistry[spec.id]
         if (resolver != null) {
             if (resolver.needsEpisodeGuard && type != "movie" && (season <= 0 || episode <= 0)) {
-                Log.w("IndStream", "${spec.id}: tv request without season/episode (s=$season e=$episode), skipping")
-                return emptyList()
+                throw CleanMissException("tv request without season/episode (s=$season e=$episode)")
             }
             val result = resolver.resolve(
                 ResolveContext(spec, tmdbId, imdbId, type, season, episode, keyType, id, embedUrl, referer),
             )
             if (result.isNotEmpty()) { Reporting.okServer(spec, start, resolver.stageLabel, result.size); return result }
-            Reporting.failServer(spec, resolver.missMessage, isCleanMiss = resolver.missIsClean)
+            if (resolver.missIsClean) throw CleanMissException(resolver.missMessage)
+            Reporting.failServer(spec, resolver.missMessage, isCleanMiss = false)
             return emptyList()
         }
 

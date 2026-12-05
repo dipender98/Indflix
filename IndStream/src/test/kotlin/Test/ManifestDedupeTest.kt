@@ -24,12 +24,12 @@ class ManifestDedupeTest {
     @Test
     fun labelsAvailableQualities() {
         assertEquals(listOf(1080, 720), ManifestKit.availableHeights(MASTER))
-        assertEquals("(1080p, 720p, 360p)", LinkNaming.qualityLabel(listOf(360, 1080, 720, 720)))
-        assertEquals("Multi Quality", LinkNaming.qualityLabel(listOf(2160, 1080, 720, 480, 360)))
+        assertEquals("1080p", LinkNaming.qualityLabel(listOf(360, 1080, 720, 720)))
+        assertEquals("2160p", LinkNaming.qualityLabel(listOf(2160, 1080, 720, 480, 360)))
         assertEquals("1080p", LinkNaming.qualityLabel(listOf(1080)))
         assertTrue(
-            LinkNaming.displayName("Server", "Hindi", qualityLabel = "(1080p, 720p)")
-                .contains("(1080p, 720p)"),
+            LinkNaming.displayName("Server", "Hindi", qualityLabel = "1080p")
+                .contains("1080p"),
         )
     }
 

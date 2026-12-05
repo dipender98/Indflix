@@ -12,7 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
-object SubtilesProvider {
+object SubtitlesProvider {
 
     private const val BASE = "https://opensubtitles.stremio.homes"
     private const val SENSE_BASE = "https://subsense.nepiraw.com"
@@ -214,7 +214,7 @@ object SubtilesProvider {
                 async { fetchSubSense(imdb, season, episode, missing, deadline) }
             pending.forEach { emit(it.await()) }
             if (delivered == 0 && System.currentTimeMillis() < deadline) {
-                Log.d("SubtilesProvider", "all groups empty — one priority retry")
+                Log.d("SubtitlesProvider", "all groups empty — one priority retry")
                 groups.firstOrNull()?.let { emit(launchFetch(imdb, season, episode, it, deadline).await()) }
             }
         }
@@ -225,7 +225,7 @@ object SubtilesProvider {
             }
             empty[key] = System.currentTimeMillis() + EMPTY_TTL_MS
         }
-        Log.d("SubtilesProvider", "$delivered fallback subs for $imdb (codes=$codes)")
+        Log.d("SubtitlesProvider", "$delivered fallback subs for $imdb (codes=$codes)")
         return delivered
     }
 
@@ -236,19 +236,19 @@ object SubtilesProvider {
         val budget = deadline - System.currentTimeMillis()
         if (budget <= 0) return@async emptyList()
         val tracks = fetchGroup(url, codes, budget)
-        Log.d("SubtilesProvider", "group ${codes.joinToString("|")}: ${tracks.size} tracks")
+        Log.d("SubtitlesProvider", "group ${codes.joinToString("|")}: ${tracks.size} tracks")
         tracks
     }
 
     private suspend fun fetchGroup(url: String, codes: Set<String>, budgetMs: Long): List<SubTrack> {
-        Log.d("SubtilesProvider", "GET $url")
+        Log.d("SubtitlesProvider", "GET $url")
         val text = withTimeoutOrNull(budgetMs) {
             HttpKit.attempt {
                 com.lagradost.cloudstream3.app.get(url, timeout = (budgetMs / 1000L).coerceAtLeast(1L)).text
             }
         }
         if (text.isNullOrBlank()) {
-            Log.w("SubtilesProvider", "no response within budget — dropped (streams unaffected)")
+            Log.w("SubtitlesProvider", "no response within budget — dropped (streams unaffected)")
             return emptyList()
         }
         return runCatching { parseOpenSubtitles(text, codes) }.getOrDefault(emptyList())
@@ -268,14 +268,14 @@ object SubtilesProvider {
         val budget = minOf(SENSE_CALL_MS, deadline - System.currentTimeMillis())
         if (budget <= 0) return emptyList()
         val url = subSenseUrl(imdb, season, episode, gaps)
-        Log.d("SubtilesProvider", "GET(sense) $url")
+        Log.d("SubtitlesProvider", "GET(sense) $url")
         val text = withTimeoutOrNull(budget) {
             HttpKit.attempt {
                 com.lagradost.cloudstream3.app.get(url, timeout = (budget / 1000L).coerceAtLeast(1L)).text
             }
         }
         if (text.isNullOrBlank()) {
-            Log.w("SubtilesProvider", "subsense: no response — top-up skipped")
+            Log.w("SubtitlesProvider", "subsense: no response — top-up skipped")
             return emptyList()
         }
         return runCatching { parseSubSense(text) }.getOrDefault(emptyList())

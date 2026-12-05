@@ -95,7 +95,7 @@ object LinkNaming {
         language("Thai", "TH", "th tha", "thai|ไทย"),
         language("Vietnamese", "VN", "vi vie", "vietnamese|tiếng việt|tieng viet"),
         language("Indonesian", "ID", "id ind", "indonesian|bahasa|indonesia"),
-        language("Malaysian", "MY", "ms may msa zsm", "malaysian|malay|bahasa melayu|bahasa malaysia|melayu|malaysia"),
+        language("Malaysian", "MY", "ms may msa zsm", "malaysian|bahasa melayu|bahasa malaysia|melayu|malaysia"),
         language("Filipino", "PH", "fil tl tgl ph", "filipino|tagalog"),
         language("Swedish", "SE", "sv swe", "swedish|svenska"),
         language("Norwegian", "NO", "no nor nb nob nn nno", "norwegian|norsk"),
@@ -331,13 +331,8 @@ object LinkNaming {
     }
 
     fun qualityLabel(heights: Iterable<Int>): String {
-        val distinct = heights.filter { it > 0 }.distinct().sortedDescending()
-        return when {
-            distinct.size > 4 -> "Multi Quality"
-            distinct.size > 1 -> "(" + distinct.joinToString(", ") { "${it}p" } + ")"
-            distinct.size == 1 -> "${distinct[0]}p"
-            else -> ""
-        }
+        val max = heights.filter { it > 0 }.maxOrNull() ?: return ""
+        return "${max}p"
     }
 
     fun displayName(

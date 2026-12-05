@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
-import com.indstream.providers.abyss.AbyssProxy
+import com.indstream.util.AbyssProxy
 import com.indstream.util.Base64Kit
 import com.indstream.shared.CleanMissException
 import com.indstream.util.HttpKit

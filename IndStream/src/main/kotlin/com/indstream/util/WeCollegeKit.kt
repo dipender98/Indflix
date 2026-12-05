@@ -15,10 +15,6 @@ import com.indstream.catalog.TmdbService
 
 internal val MOVY_GOLDEN = 0x9e3779b9.toInt()
 internal val MOVY_MAGIC = byteArrayOf(109, 118, 109, 49)
-internal val MOVY_LANES = listOf(
-    "miami", "boise", "seattle", "atlanta", "phoenix", "cancun",
-    "denver", "portland", "paris", "austin", "dallas", "delhi", "munich", "orlando", "tampa", "berlin",
-)
 internal val VIDY_LANES = listOf(
     "miami", "boise", "seattle", "atlanta", "phoenix", "cancun",
     "vegas", "reno", "oakland", "portland", "austin", "dallas", "tampa", "orlando", "munich", "berlin", "paris", "delhi",
@@ -150,6 +146,7 @@ internal suspend fun resolveWecollegeSources(
     logTag: String,
 ): List<RawStream> {
     if (type != "movie" && (season <= 0 || episode <= 0)) return emptyList()
+    return try {
     val base = "https://api.wecollege.net"
     val origin = referer.trimEnd('/')
     val headers = mapOf(
@@ -186,35 +183,47 @@ internal suspend fun resolveWecollegeSources(
         coroutineScope {
             lanes.map { lane ->
                 async {
-                    val query = params.joinToString("&") { "${it.first}=${it.second}" } +
-                        "&enc=2&seed=" + java.net.URLEncoder.encode(seed, "UTF-8")
-                    val cipher = withTimeoutOrNull(laneTimeoutSec * 1000L) {
-                        catching {
-                            app.get("$base/$lane/sources?$query", timeout = laneTimeoutSec, headers = headers).text
-                        }.getOrNull()
-                    } ?: return@async
-                    val plain = movyDecrypt(cipher, seed, tmdbId) ?: return@async
-                    for (s in movySources(plain)) {
-                        val height = movyHeight(s.quality)
-                        if (height <= 0 || height >= Config.MIN_HEIGHT) {
-                            val isDash = s.url.contains(".mpd", ignoreCase = true)
-                            out.putIfAbsent(
-                                s.url,
-                                RawStream(
-                                    serverId = spec.id, serverName = spec.name,
-                                    url = s.url, isM3u8 = s.url.contains(".m3u8", true) || isDash,
-                                    referer = referer, qualityHint = height,
-                                    audioLabel = movyAudio(s.quality),
-                                    extraHeaders = headers,
-                                    isDash = isDash,
-                                ),
-                            )
+                    try {
+                        val query = params.joinToString("&") { "${it.first}=${it.second}" } +
+                            "&enc=2&seed=" + java.net.URLEncoder.encode(seed, "UTF-8")
+                        val cipher = withTimeoutOrNull(laneTimeoutSec * 1000L) {
+                            catching {
+                                app.get("$base/$lane/sources?$query", timeout = laneTimeoutSec, headers = headers).text
+                            }.getOrNull()
+                        } ?: return@async
+                        val plain = movyDecrypt(cipher, seed, tmdbId) ?: return@async
+                        for (s in movySources(plain)) {
+                            val height = movyHeight(s.quality)
+                            if (height <= 0 || height >= Config.MIN_HEIGHT) {
+                                val isDash = s.url.contains(".mpd", ignoreCase = true)
+                                out.putIfAbsent(
+                                    s.url,
+                                    RawStream(
+                                        serverId = spec.id, serverName = spec.name,
+                                        url = s.url, isM3u8 = s.url.contains(".m3u8", true) || isDash,
+                                        referer = referer, qualityHint = height,
+                                        audioLabel = movyAudio(s.quality),
+                                        extraHeaders = headers,
+                                        isDash = isDash,
+                                    ),
+                                )
+                            }
                         }
+                    } catch (c: kotlinx.coroutines.CancellationException) {
+                        throw c
+                    } catch (_: Throwable) {
+                        // bad lane response
                     }
                 }
             }.awaitAll()
         }
     }
     Log.d(logTag, "cascade got ${out.size} sources for $type/$tmdbId")
-    return out.values.toList().take(6)
+    out.values.toList().take(6)
+    } catch (c: kotlinx.coroutines.CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        Log.w(logTag, "resolve failed: ${t.javaClass.simpleName}: ${t.message}")
+        emptyList()
+    }
 }

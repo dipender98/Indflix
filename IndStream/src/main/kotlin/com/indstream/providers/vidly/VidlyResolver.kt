@@ -32,36 +32,43 @@ object VidlyResolver : ProviderResolver {
         val season = ctx.season
         val episode = ctx.episode
         val origin = "https://vidly.pro"
-        val page = if (type == "movie") ServerFarm.buildMovieUrl(spec, tmdbId.toString())
-        else ServerFarm.buildTvUrl(spec, tmdbId.toString(), season, episode)
-        val html = withTimeoutOrNull(12_000L) {
-            catching { app.get(page, timeout = 12, headers = okHeaders("$origin/")).text }.getOrNull()
-        } ?: run { Log.w("Vidly", "embed no response"); return emptyList() }
-        val urls = vidlyStreams(html)
-        if (urls.isEmpty()) {
-            Log.w("Vidly", "no stream in embed for $type/$tmdbId")
-            return emptyList()
+        return try {
+            val page = if (type == "movie") ServerFarm.buildMovieUrl(spec, tmdbId.toString())
+            else ServerFarm.buildTvUrl(spec, tmdbId.toString(), season, episode)
+            val html = withTimeoutOrNull(12_000L) {
+                catching { app.get(page, timeout = 12, headers = okHeaders("$origin/")).text }.getOrNull()
+            } ?: run { Log.w("Vidly", "embed no response"); return emptyList() }
+            val urls = vidlyStreams(html)
+            if (urls.isEmpty()) {
+                Log.w("Vidly", "no stream in embed for $type/$tmdbId")
+                return emptyList()
+            }
+            val out = ArrayList<RawStream>(urls.size)
+            for (url in urls.take(4)) {
+                val masterText = catching { fetchText(url, "$origin/", timeoutSec = 6) }.getOrNull()
+                val master = ManifestKit.parseMaster(masterText, url)
+                val height = master?.let { ManifestKit.bestHeight(it.variants) } ?: 0
+                if (height in 1 until Config.MIN_HEIGHT) continue
+                out += RawStream(
+                    serverId = spec.id, serverName = spec.name,
+                    url = url,
+                    isM3u8 = true,
+                    referer = "$origin/",
+                    qualityHint = height,
+                    audioLabel = master?.let { ManifestKit.audioLanguageLabel(it) }.orEmpty(),
+                    inlineManifest = masterText?.takeIf { master != null },
+                    extraHeaders = mapOf("User-Agent" to HttpKit.userAgent, "Referer" to "$origin/"),
+                    subtitles = master?.let { SubtitleKit.fromMaster(it, url) }.orEmpty(),
+                )
+            }
+            Log.d("Vidly", "parsed ${out.size} streams for $type/$tmdbId")
+            out
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Log.w("Vidly", "resolve failed: ${t.javaClass.simpleName}: ${t.message}")
+            emptyList()
         }
-        val out = ArrayList<RawStream>(urls.size)
-        for (url in urls.take(4)) {
-            val masterText = fetchText(url, "$origin/", timeoutSec = 6)
-            val master = ManifestKit.parseMaster(masterText, url)
-            val height = master?.let { ManifestKit.bestHeight(it.variants) } ?: 0
-            if (height in 1 until Config.MIN_HEIGHT) continue
-            out += RawStream(
-                serverId = spec.id, serverName = spec.name,
-                url = url,
-                isM3u8 = true,
-                referer = "$origin/",
-                qualityHint = height,
-                audioLabel = master?.let { ManifestKit.audioLanguageLabel(it) }.orEmpty(),
-                inlineManifest = masterText?.takeIf { master != null },
-                extraHeaders = mapOf("User-Agent" to HttpKit.userAgent, "Referer" to "$origin/"),
-                subtitles = master?.let { SubtitleKit.fromMaster(it, url) }.orEmpty(),
-            )
-        }
-        Log.d("Vidly", "parsed ${out.size} streams for $type/$tmdbId")
-        return out
     }
 
     private val VIDLY_M3U8 = Regex("""https?://[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*""", RegexOption.IGNORE_CASE)

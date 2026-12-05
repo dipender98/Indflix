@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
-import com.indstream.providers.abyss.AbyssProxy
+import com.indstream.util.AbyssProxy
 import com.indstream.shared.CleanMissException
 import com.indstream.util.HttpKit
 import com.indstream.util.LinkNaming

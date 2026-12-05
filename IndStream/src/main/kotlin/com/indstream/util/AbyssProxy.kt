@@ -1,4 +1,4 @@
-package com.indstream.providers.abyss
+package com.indstream.util
 
 import com.indstream.Config
 

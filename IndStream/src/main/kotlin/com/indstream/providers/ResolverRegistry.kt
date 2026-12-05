@@ -18,7 +18,6 @@ import com.indstream.providers.atlantic.AtlanticResolver
 import com.indstream.providers.gdmirror.GdMirrorResolver
 import com.indstream.providers.hianime.HiAnimeResolver
 import com.indstream.providers.moviebox.MovieBoxResolver
-import com.indstream.providers.movy.MovyResolver
 import com.indstream.providers.multinime.MultiNimeResolver
 import com.indstream.providers.netmirror.NetMirrorResolver
 import com.indstream.providers.netnaija.NetNaijaResolver
@@ -59,7 +58,6 @@ object ResolverRegistry {
     init {
         register(VidlyResolver)
         register(VidyResolver)
-        register(MovyResolver)
         register(VidBoltResolver)
         register(GdMirrorResolver)
         register(VidriftResolver)

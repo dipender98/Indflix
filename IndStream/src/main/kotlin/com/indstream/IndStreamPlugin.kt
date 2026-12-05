@@ -46,7 +46,7 @@ import com.indstream.util.LocalStreamBridge
 import com.indstream.util.M3uPlaylists
 import com.indstream.util.ManifestKit
 import com.indstream.util.ManifestLanguageProxy
-import com.indstream.util.SubtilesProvider
+import com.indstream.util.SubtitlesProvider
 import com.indstream.util.WyzieSubs
 
 @CloudstreamPlugin
@@ -875,7 +875,7 @@ class IndStreamProvider : MainAPI() {
         originalLang: String?,
         sink: SubtitleSink,
     ) {
-        val wanted = SubtilesProvider.desiredLanguages(originalLang)
+        val wanted = SubtitlesProvider.desiredLanguages(originalLang)
         coroutineScope {
             Settings.apiKey()?.let { key ->
                 launch {
@@ -886,7 +886,7 @@ class IndStreamProvider : MainAPI() {
             }
             launch {
                 HttpKit.attempt {
-                    SubtilesProvider.fetchAndDeliver(imdbId, season, episode, wanted, originalLang) { sink.emit(it) }
+                    SubtitlesProvider.fetchAndDeliver(imdbId, season, episode, wanted, originalLang) { sink.emit(it) }
                 }
             }
         }
