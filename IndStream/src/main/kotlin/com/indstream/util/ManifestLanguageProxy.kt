@@ -43,7 +43,7 @@ object ManifestLanguageProxy {
 
     internal fun declaredLanguages(master: String): List<String> {
         val out = LinkedHashSet<String>()
-        for (line in master.lineSequence()) {
+        for (line in ManifestKit.normalizeHls(master).lineSequence()) {
             val trimmed = line.trim()
             if (!trimmed.startsWith("#EXT-X-MEDIA:", true) ||
                 (!trimmed.contains("TYPE=AUDIO", true) && !trimmed.contains("""TYPE="AUDIO"""", true))
@@ -61,7 +61,7 @@ object ManifestLanguageProxy {
         if (!master.contains("#EXT-X-MEDIA:", true)) return null
         val rebuilt = ArrayList<String>()
         var declared = 0
-        for (rawLine in master.lineSequence()) {
+        for (rawLine in ManifestKit.normalizeHls(master).lineSequence()) {
             val line = rawLine.trimEnd('\r')
             val trimmed = line.trim()
             if (trimmed.startsWith("#EXT-X-MEDIA:", true) &&

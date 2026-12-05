@@ -20,6 +20,23 @@ class ManifestDedupeTest {
         assertTrue(cleaned.contains("""NAME="English""""))
     }
 
+    @Test
+    fun repairsSplitAndMisplacedAudioUris() {
+        val cleaned = ManifestKit.normalizeHls(MALFORMED)
+
+        assertTrue(cleaned.contains("""NAME="Nehiyāw (cr)""""))
+        assertTrue(cleaned.contains("""URI="index-f1-a2.m3u8?t=token&e=1""""))
+        assertFalse(cleaned.contains("""m3u8"?t="""))
+    }
+
+    private val MALFORMED = """
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="Nehiyāw
+(cr)",LANGUAGE="cr",AUTOSELECT=NO,DEFAULT=NO,URI="index-f1-a2.m3u8"?t=token&e=1
+#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=1280x720,AUDIO="audio0"
+v720.m3u8
+""".trimIndent()
+
     private val MASTER = """
 #EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="a1.m3u8"

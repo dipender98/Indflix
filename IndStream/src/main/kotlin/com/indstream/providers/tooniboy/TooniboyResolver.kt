@@ -271,7 +271,6 @@ object TooniboyResolver : ProviderResolver {
             inlineManifest = probe.master,
             extraHeaders = headers,
             verified = true,
-            requiresBridge = true,
         )
     }
 
@@ -329,7 +328,6 @@ object TooniboyResolver : ProviderResolver {
             inlineManifest = probe.master,
             extraHeaders = headers,
             verified = true,
-            requiresBridge = true,
         )
     }
 
@@ -368,8 +366,10 @@ object TooniboyResolver : ProviderResolver {
         slug: String,
         title: String,
     ): List<RawStream> {
-        val page = fetchPage("https://filesforever.link/embed/$slug", htmlHeaders(REFERER))
-            ?: return emptyList()
+        val page = fetchPage(
+            "https://filesforever.link/embed/$slug",
+            htmlHeaders(REFERER) + ("Origin" to "https://filesforever.link"),
+        ) ?: return emptyList()
         val sid = GDM_SID.find(page.text)?.groupValues?.get(1) ?: slug
         val origin = PlaybackHeaders.originOf(page.url) ?: return emptyList()
         val helper = fetchPost(
@@ -437,7 +437,7 @@ object TooniboyResolver : ProviderResolver {
         val host = FileHostKit.hostOf(pageUrl)
         val origin = PlaybackHeaders.originOf(pageUrl) ?: return emptyList()
         val referer = pageUrl
-        val headers = htmlHeaders(referer)
+        val headers = htmlHeaders(referer) + ("Origin" to origin)
         if (host.contains("byse")) {
             val code = pageUrl.substringAfterLast('/').substringBefore('?').substringBefore('#')
             val api = fetchText("$origin/api/videos/$code", referer, 10, headers) ?: return emptyList()
@@ -494,7 +494,6 @@ object TooniboyResolver : ProviderResolver {
             inlineManifest = probe?.master?.takeIf { it.isNotBlank() },
             extraHeaders = headers,
             verified = probe != null,
-            requiresBridge = media.isM3u8,
         )
     }
 
@@ -508,10 +507,12 @@ object TooniboyResolver : ProviderResolver {
             val body = fields.entries.joinToString("&") { (key, value) ->
                 "${URLEncoder.encode(key, "UTF-8")}=${URLEncoder.encode(value, "UTF-8")}"
             }.toRequestBody("application/x-www-form-urlencoded; charset=UTF-8".toMediaType())
+            val headers = jsonHeaders() + ("Referer" to referer) +
+                (PlaybackHeaders.originOf(url)?.let { mapOf("Origin" to it) } ?: emptyMap())
             app.post(
                 url,
                 timeout = timeoutSec,
-                headers = jsonHeaders() + ("Referer" to referer),
+                headers = headers,
                 requestBody = body,
             ).text
         }.getOrNull()
@@ -678,7 +679,6 @@ object TooniboyResolver : ProviderResolver {
             inlineManifest = probe?.master,
             extraHeaders = headers,
             verified = probe != null,
-            requiresBridge = hls,
         )
     }
 

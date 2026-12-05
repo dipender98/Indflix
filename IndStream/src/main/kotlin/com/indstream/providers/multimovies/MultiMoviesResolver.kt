@@ -271,16 +271,14 @@ object MultiMoviesResolver : ProviderResolver {
                 if (!htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
             }
         }
-        if (links.isEmpty()) {
-            for (candidate in cineverseDownloadPages(title, year, type, season, episode)) {
-                val body = fetchText(candidate, referer) ?: ""
-                if (!htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
-                if (links.isNotEmpty()) break
-                translateProxy(candidate)?.let { proxy ->
-                    val proxied = fetchText(proxy, referer) ?: return@let
-                    if (!htmlLooksLikeChallenge(proxied)) collectCineverseLinks(proxied, links)
-                }
-                if (links.isNotEmpty()) break
+        for (candidate in cineverseDownloadPages(title, year, type, season, episode)) {
+            val body = fetchText(candidate, referer)
+            if (!body.isNullOrBlank() && !htmlLooksLikeChallenge(body)) {
+                collectCineverseLinks(body, links)
+            }
+            translateProxy(candidate)?.let { proxy ->
+                val proxied = fetchText(proxy, referer) ?: return@let
+                if (!htmlLooksLikeChallenge(proxied)) collectCineverseLinks(proxied, links)
             }
         }
         if (links.isEmpty()) return emptyList()
@@ -349,7 +347,8 @@ object MultiMoviesResolver : ProviderResolver {
         season: Int,
         episode: Int,
     ): List<String> {
-        val slug = title.lowercase().replace(Regex("""[^a-z0-9]+"""), "-").trim('-')
+        val cleanTitle = title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""), "")
+        val slug = cleanTitle.lowercase().replace(Regex("""[^a-z0-9]+"""), "-").trim('-')
         if (slug.isBlank()) return emptyList()
         val base = "https://rozgarlelo.modiplay.xyz/download/$slug"
         val releaseYear = year?.take(4)?.toIntOrNull() ?: 0
@@ -358,12 +357,7 @@ object MultiMoviesResolver : ProviderResolver {
         }
         val s = season.coerceAtLeast(1)
         val e = episode.coerceAtLeast(1)
-        return listOf(
-            "$base-s%02de%02d".format(s, e),
-            "$base-s%de%d".format(s, e),
-            "$base-s%02de%d".format(s, e),
-            "$base-s%de%02d".format(s, e),
-        ).distinct()
+        return listOf("$base-s%02de%02d".format(s, e))
     }
 
     private suspend fun resolveCineverseLink(
@@ -411,7 +405,6 @@ object MultiMoviesResolver : ProviderResolver {
                 inlineManifest = probe.master,
                 extraHeaders = headers,
                 verified = true,
-                requiresBridge = true,
             )
         }
         return null

@@ -519,7 +519,10 @@ internal object AnimeKit {
                         qualityHint = height,
                         audioPriority = animeAudioPriority(label),
                         audioLabel = label,
-                        extraHeaders = mapOf("Referer" to playReferer),
+                        extraHeaders = mapOf(
+                            "Referer" to playReferer,
+                            "Origin" to playReferer.trimEnd('/'),
+                        ),
                         requiresBridge = true,
                     )
                 }

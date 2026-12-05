@@ -44,9 +44,22 @@ object ManifestKit {
     private val HLS_RESOLUTION = Regex("""RESOLUTION=(\d+x\d+)""", RegexOption.IGNORE_CASE)
     private val HLS_BANDWIDTH = Regex("""BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
 
+    fun normalizeHls(text: String): String {
+        if (!text.contains("#EXT", true)) return text
+        var out = text
+        val splitAttribute = Regex("""(="[^"\r\n]*)\r?\n([^"\r\n]*")""")
+        while (splitAttribute.containsMatchIn(out)) {
+            out = splitAttribute.replace(out) { it.groupValues[1] + " " + it.groupValues[2] }
+        }
+        return Regex("""(\bURI=")([^"]+)("\?)([^"\s,]*)""").replace(out) { match ->
+            "${match.groupValues[1]}${match.groupValues[2]}?${match.groupValues[4]}\""
+        }
+    }
+
     fun dedupeHlsMaster(text: String): String {
-        if (!text.contains("#EXT-X-STREAM-INF", true)) return text
-        val lines = text.lines()
+        val normalized = normalizeHls(text)
+        if (!normalized.contains("#EXT-X-STREAM-INF", true)) return normalized
+        val lines = normalized.lines()
         data class Variant(val start: Int, val end: Int, val key: String, val bandwidth: Long)
 
         val variants = ArrayList<Variant>()
@@ -138,7 +151,7 @@ object ManifestKit {
 
     fun parseMaster(text: String?, baseUrl: String = ""): MasterPlaylist? {
         if (text.isNullOrBlank()) return null
-        val lines = text.lines()
+        val lines = normalizeHls(text).lines()
         val variants = mutableListOf<Variant>()
         val media = mutableListOf<MediaRendition>()
 

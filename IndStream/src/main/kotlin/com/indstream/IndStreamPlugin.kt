@@ -597,6 +597,7 @@ class IndStreamProvider : MainAPI() {
             metaDeferred.await()?.imdbId
         }
         val emitted = java.util.concurrent.atomic.AtomicInteger(0)
+        val emitGuard = StreamEngine.EmitGuard()
         val subtitleSink = SubtitleSink(subtitleCallback)
 
         fun releaseMeta() {
@@ -619,6 +620,7 @@ class IndStreamProvider : MainAPI() {
                 originalLangNow(),
                 probeManifests = false,
                 onSubtitle = subtitleSink::emit,
+                guard = emitGuard,
             )
             val subsJob = fastStartScope.async {
                 val imdb = imdbWithRetry({ metaDeferred.await()?.imdbId }, tmdbId, type, urlImdb)
@@ -636,6 +638,7 @@ class IndStreamProvider : MainAPI() {
                         originalLangNow(),
                         probeManifests = false,
                         onSubtitle = subtitleSink::emit,
+                        guard = emitGuard,
                     )
                 }
                 val grown = FastStartCache.get(cacheKey)
@@ -646,6 +649,7 @@ class IndStreamProvider : MainAPI() {
                     originalLangNow(),
                     probeManifests = false,
                     onSubtitle = subtitleSink::emit,
+                    guard = emitGuard,
                 )
             }
             android.util.Log.i("IndStream", "TAP#$tap replay done (+live tail: ${if (warm != null) "yes" else "no"}), " +
@@ -680,6 +684,7 @@ class IndStreamProvider : MainAPI() {
                         originalLangNow(),
                         probeManifests = false,
                         onSubtitle = subtitleSink::emit,
+                        guard = emitGuard,
                     )
                     return true
                 }
@@ -723,6 +728,7 @@ class IndStreamProvider : MainAPI() {
                 onResolved = { labels -> FastStartCache.patchLabels(cacheKey, labels) },
                 onManifest = { manifests -> FastStartCache.patchManifests(cacheKey, manifests) },
                 onHeight = { heights -> FastStartCache.patchHeights(cacheKey, heights) },
+                guard = emitGuard,
             )
         }
 

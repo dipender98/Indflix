@@ -77,13 +77,16 @@ class MultiMoviesMappingTest {
     @Test
     fun cineverseDownloadPagesFollowEpisodeNaming() {
         assertEquals(
-            listOf(
-                "https://rozgarlelo.modiplay.xyz/download/liar-game-s01e01",
-                "https://rozgarlelo.modiplay.xyz/download/liar-game-s1e1",
-                "https://rozgarlelo.modiplay.xyz/download/liar-game-s01e1",
-                "https://rozgarlelo.modiplay.xyz/download/liar-game-s1e01",
-            ),
+            listOf("https://rozgarlelo.modiplay.xyz/download/liar-game-s01e01"),
             MultiMoviesResolver.cineverseDownloadPages("Liar Game", null, "tv", 1, 1),
+        )
+        assertEquals(
+            listOf("https://rozgarlelo.modiplay.xyz/download/liar-game-s10e12"),
+            MultiMoviesResolver.cineverseDownloadPages("Liar Game", null, "tv", 10, 12),
+        )
+        assertEquals(
+            listOf("https://rozgarlelo.modiplay.xyz/download/liar-game-s01e01"),
+            MultiMoviesResolver.cineverseDownloadPages("Liar Game (2026)", null, "tv", 1, 1),
         )
         assertEquals(
             listOf(

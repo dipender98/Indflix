@@ -105,7 +105,11 @@ object ToonixResolver : ProviderResolver {
                 audioLabel = audio,
                 mediaLabel = title,
                 isDash = dash,
-                extraHeaders = mapOf("User-Agent" to HttpKit.userAgent, "Referer" to REFERER),
+                extraHeaders = mapOf(
+                    "User-Agent" to HttpKit.userAgent,
+                    "Referer" to REFERER,
+                    "Origin" to REFERER.trimEnd('/'),
+                ),
                 requiresBridge = hls,
             )
         }

@@ -239,6 +239,11 @@ object StreamEngine {
         ServerSpeed.SLOW -> 3
     }
 
+    class EmitGuard {
+        internal val urls = java.util.Collections.synchronizedSet(HashSet<String>())
+        internal val qualities = java.util.Collections.synchronizedSet(HashSet<String>())
+    }
+
     suspend fun emit(
         streams: List<RawStream>,
         onLink: (ExtractorLink) -> Unit,
@@ -248,6 +253,7 @@ object StreamEngine {
         onResolved: ((Map<String, String>) -> Unit)? = null,
         onManifest: ((Map<String, String>) -> Unit)? = null,
         onHeight: ((Map<String, Int>) -> Unit)? = null,
+        guard: EmitGuard = EmitGuard(),
     ): Set<String> {
         val emitted = java.util.Collections.synchronizedSet(HashSet<String>())
         if (streams.isEmpty()) return emitted
@@ -312,24 +318,22 @@ object StreamEngine {
 
                 val master = (r.masterText ?: raw.inlineManifest)?.takeIf { !raw.isDash && isAdaptive }
                 val languages = master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
-                val splitAudio = raw.serverId.equals("multimovies", true) || raw.serverId.equals("gdmirror", true)
-                val variants = if (!splitAudio && languages.size > 1) {
+                val variants = if (languages.size > 1) {
                     languages.map { lang ->
                         lang to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url, lang) } ?: raw.url)
                     }
                 } else {
-
                     listOf("" to raw.url)
                 }
                 val playUrls = HashSet<String>()
-                var emittedAny = false
                 variants.forEach { (lang, playUrl) ->
                     if (!playUrls.add(playUrl)) return@forEach
                     val audioTag = lang.ifBlank { r.tagLabel }
                     val qualityKey = quality.takeIf { it > 0 }?.let { "${raw.serverName}|$it|$audioTag" }
-                    if (qualityKey != null && !emittedQualityKeys.add(qualityKey)) return@forEach
-                    emitted.add(playUrl)
-                    emittedAny = true
+                    if (qualityKey != null &&
+                        (!emittedQualityKeys.add(qualityKey) || !guard.qualities.add(qualityKey))
+                    ) return@forEach
+                    if (!emitted.add(playUrl) || !guard.urls.add(playUrl)) return@forEach
                     val label = LinkNaming.displayName(
                         serverName = raw.serverName,
                         audioLabel = audioTag,
@@ -359,7 +363,6 @@ object StreamEngine {
                         this.headers = linkHeaders
                     })
                 }
-                if (emittedAny) emitted.add(raw.url)
             }
         }
 
