@@ -22,6 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,6 +48,8 @@ import com.indstream.util.SubtitleKit
 
 object StreamEngine {
 
+    private const val PROBE_CONCURRENCY = 12
+    private const val LIVENESS_CONCURRENCY = 12
     private const val SUBTITLE_PROBE_CONCURRENCY = 6
     private const val SUBTITLE_PROBE_TIMEOUT_MS = 2_500L
 
@@ -258,17 +261,21 @@ object StreamEngine {
         val emitted = java.util.Collections.synchronizedSet(HashSet<String>())
         if (streams.isEmpty()) return emitted
 
-        var liveSet = streams.filterNot { knownImageHls(it) }
+        val uniqueStreams = streams.distinctBy { it.url }
+        var liveSet = uniqueStreams.filterNot { knownImageHls(it) }
         if (!probeManifests) {
             val dead = withTimeoutOrNull(3000L) {
+                val permits = Semaphore(LIVENESS_CONCURRENCY)
                 coroutineScope {
-                    streams.filter { it.url.isNotBlank() && it.inlineManifest.isNullOrBlank() }
+                    uniqueStreams.filter { it.url.isNotBlank() && it.inlineManifest.isNullOrBlank() }
                         .map { raw ->
                             async {
-                                HttpKit.aliveCheck(
-                                    raw.url, raw.referer, raw.extraHeaders,
-                                    strict = raw.serverId.equals("gdmirror", true),
-                                ).takeIf { it == false }?.let { raw.url }
+                                permits.withPermit {
+                                    HttpKit.aliveCheck(
+                                        raw.url, raw.referer, raw.extraHeaders,
+                                        strict = raw.serverId.equals("gdmirror", true),
+                                    ).takeIf { it == false }?.let { raw.url }
+                                }
                             }
                         }.awaitAll().filterNotNull()
                 }
@@ -276,7 +283,7 @@ object StreamEngine {
             if (dead.isNotEmpty()) {
                 Log.i("IndStream", "replay liveness: dropped ${dead.size} dead cached url(s)")
                 val deadSet = dead.toHashSet()
-                liveSet = streams.filter { it.url !in deadSet }
+                liveSet = uniqueStreams.filter { it.url !in deadSet }
             }
         }
 
@@ -289,6 +296,9 @@ object StreamEngine {
             val fetchMs: Long? = null,
             val masterText: String? = null,
             val imageOnly: Boolean = false,
+            val qualityHeights: List<Int> = emptyList(),
+            val audioLanguages: List<String> = emptyList(),
+            val playlist: ManifestKit.MasterPlaylist? = null,
         )
         val resolvedAll = java.util.Collections.synchronizedList(mutableListOf<ResolvedEmit>())
         val floorDroppedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -317,8 +327,12 @@ object StreamEngine {
                 else ExtractorLinkType.VIDEO
 
                 val master = (r.masterText ?: raw.inlineManifest)?.takeIf { !raw.isDash && isAdaptive }
-                val qualityTag = LinkNaming.qualityLabel(ManifestKit.availableHeights(master))
-                val languages = master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
+                val qualityTag = LinkNaming.qualityLabel(
+                    r.qualityHeights.ifEmpty { ManifestKit.availableHeights(master) },
+                )
+                val languages = r.audioLanguages.ifEmpty {
+                    master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
+                }
                 val variants = if (languages.size > 1) {
                     languages.map { lang ->
                         lang to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url, lang) } ?: raw.url)
@@ -368,10 +382,12 @@ object StreamEngine {
             }
         }
 
+        val probePermits = Semaphore(PROBE_CONCURRENCY)
         coroutineScope {
             ranked.map { raw ->
                 async {
-                    val r = when {
+                    probePermits.withPermit {
+                        val r = when {
                             raw.isDash && probeManifests -> {
                                 val t0 = System.currentTimeMillis()
                                 val mpdText = fetchMasterText(raw, timeoutSec = 4)
@@ -393,11 +409,26 @@ object StreamEngine {
                                     raw.inlineManifest != null -> 0L
                                     else -> masterText?.let { System.currentTimeMillis() - t0 }
                                 }
-                                val h = (ManifestKit.bestHeightOf(masterText, raw.url).takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
-
-                                val tag = audioTagOf(raw, masterText)
-                                val imageOnly = hlsLooksLikeImageOrAd(raw, masterText)
-                                ResolvedEmit(raw, h, tag, fetchMs, masterText, imageOnly)
+                                val playlist = ManifestKit.parseMaster(masterText, raw.url)
+                                val h = (playlist?.let { ManifestKit.bestHeight(it.variants) }
+                                    ?.takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
+                                val tag = playlist?.let { ManifestKit.audioLanguageLabel(it) }
+                                    .orEmpty()
+                                    .ifBlank { raw.audioLabel }
+                                val imageOnly = hlsLooksLikeImageOrAd(raw, masterText, playlist)
+                                ResolvedEmit(
+                                    raw = raw,
+                                    fullHeight = h,
+                                    tagLabel = tag,
+                                    fetchMs = fetchMs,
+                                    masterText = masterText,
+                                    imageOnly = imageOnly,
+                                    qualityHeights = playlist?.variants
+                                        ?.map { ManifestKit.normalizeHeight(it.width, it.height) }
+                                        .orEmpty(),
+                                    audioLanguages = ManifestLanguageProxy.declaredLanguages(masterText.orEmpty()),
+                                    playlist = playlist,
+                                )
                             }
                             !raw.isM3u8 && probeManifests -> {
 
@@ -417,15 +448,22 @@ object StreamEngine {
                             else -> {
                                 var fullHeight = if (!raw.isM3u8 && raw.qualityHint <= 0) -1 else raw.qualityHint
                                 if (raw.isM3u8 && fullHeight < 0) fullHeight = 0
-                                if (raw.isM3u8 && fullHeight <= 0 && !raw.inlineManifest.isNullOrBlank()) {
-                                    val h = ManifestKit.bestHeightOf(raw.inlineManifest, raw.url).takeIf { it > 0 } ?: 0
+                                val inline = raw.inlineManifest?.takeIf { raw.isM3u8 && !raw.isDash }
+                                if (fullHeight <= 0 && !inline.isNullOrBlank()) {
+                                    val h = ManifestKit.bestHeightOf(inline, raw.url).takeIf { it > 0 } ?: 0
                                     if (h > 0) fullHeight = h
                                 }
-                                val tag = raw.audioLabel
-                                ResolvedEmit(raw, fullHeight, tag)
+                                ResolvedEmit(
+                                    raw = raw,
+                                    fullHeight = fullHeight,
+                                    tagLabel = raw.audioLabel,
+                                    qualityHeights = ManifestKit.availableHeights(inline),
+                                    audioLanguages = ManifestLanguageProxy.declaredLanguages(inline.orEmpty()),
+                                )
                             }
                         }
                         resolvedAll.add(r)
+                    }
                 }
             }.awaitAll()
         }
@@ -459,7 +497,10 @@ object StreamEngine {
                 for (r in resolvedAll) {
                     val text = r.masterText ?: continue
                     if (!r.raw.isM3u8 || r.raw.isDash) continue
-                    if (ManifestLanguageProxy.declaredLanguages(text).size <= 1) continue
+                    val languages = r.audioLanguages.ifEmpty {
+                        ManifestLanguageProxy.declaredLanguages(text)
+                    }
+                    if (languages.size <= 1) continue
                     manifests[r.raw.url] = text
                 }
                 if (manifests.isNotEmpty()) onManifest(manifests)
@@ -479,7 +520,12 @@ object StreamEngine {
         }
         if (onSubtitle != null) {
             val playable = resolvedAll.filterNot { it.imageOnly }
-            emitSubtitles(liveSet, playable.associate { it.raw.url to it.masterText }, onSubtitle)
+            emitSubtitles(
+                liveSet,
+                playable.associate { it.raw.url to it.masterText },
+                onSubtitle,
+                playable.mapNotNull { r -> r.playlist?.let { r.raw.url to it } }.toMap(),
+            )
         }
         return emitted
     }
@@ -489,7 +535,9 @@ object StreamEngine {
     }
 
     suspend fun warmAudioLabels(streams: List<RawStream>, cacheKey: String) {
-        val targets = streams.filter { it.url.isNotBlank() && (it.isM3u8 || it.isDash) }
+        val targets = streams
+            .filter { it.url.isNotBlank() && (it.isM3u8 || it.isDash) }
+            .distinctBy { it.url }
         if (targets.isEmpty()) return
         val labels = java.util.concurrent.ConcurrentHashMap<String, String>()
         val manifests = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -499,14 +547,21 @@ object StreamEngine {
                 async {
                     val text = fetchMasterText(raw)
                     if (!text.isNullOrBlank()) {
-                        manifestAudioLabel(text).takeIf { it.isNotBlank() }?.let { labels[raw.url] = it }
+                        val playlist = if (raw.isDash) null else ManifestKit.parseMaster(text, raw.url)
+                        val label = when {
+                            raw.isDash -> manifestAudioLabel(text)
+                            playlist != null -> ManifestKit.audioLanguageLabel(playlist).orEmpty()
+                            else -> manifestAudioLabel(text)
+                        }
+                        label.takeIf { it.isNotBlank() }?.let { labels[raw.url] = it }
                         if (raw.isM3u8 && !raw.isDash &&
                             ManifestLanguageProxy.declaredLanguages(text).size > 1
                         ) {
                             manifests[raw.url] = text
                         }
-                        ManifestKit.bestHeightOf(text, raw.url).takeIf { it > 0 }
-                            ?.let { heights[raw.url] = it }
+                        val height = playlist?.let { ManifestKit.bestHeight(it.variants) }
+                            ?: ManifestKit.bestHeightOf(text, raw.url)
+                        height.takeIf { it > 0 }?.let { heights[raw.url] = it }
                     }
                 }
             }.awaitAll()
@@ -533,8 +588,10 @@ object StreamEngine {
         streams: List<RawStream>,
         masterTexts: Map<String, String?>,
         onSubtitle: (suspend (SubtitleFile) -> Unit)?,
+        playlists: Map<String, ManifestKit.MasterPlaylist> = emptyMap(),
     ) {
         if (streams.isEmpty()) return
+        val uniqueStreams = streams.distinctBy { it.url }
         val seen = java.util.Collections.synchronizedSet(HashSet<String>())
         val pending = mutableListOf<RawStream>()
 
@@ -548,9 +605,10 @@ object StreamEngine {
             }
         }
 
-        for (raw in streams) {
+        for (raw in uniqueStreams) {
             val inline = raw.inlineManifest ?: masterTexts[raw.url]
-            val fromMaster = SubtitleKit.fromMaster(ManifestKit.parseMaster(inline, raw.url), raw.url)
+            val playlist = playlists[raw.url] ?: ManifestKit.parseMaster(inline, raw.url)
+            val fromMaster = SubtitleKit.fromMaster(playlist, raw.url)
             val known = SubtitleKit.merge(
                 SubtitleKit.merge(raw.subtitles, FastStartCache.subtitlesFor(raw.url)),
                 fromMaster,
@@ -563,19 +621,23 @@ object StreamEngine {
         }
         if (pending.isEmpty()) return
 
+        val permits = Semaphore(SUBTITLE_PROBE_CONCURRENCY)
         coroutineScope {
             pending.map { raw ->
                 async {
-                    val text = withTimeoutOrNull(SUBTITLE_PROBE_TIMEOUT_MS) {
-                        catching { app.get(raw.url, timeout = 3, headers = subtitleProbeHeaders(raw)).text }
-                            .getOrNull()
+                    permits.withPermit {
+                        val text = withTimeoutOrNull(SUBTITLE_PROBE_TIMEOUT_MS) {
+                            catching {
+                                app.get(raw.url, timeout = 3, headers = subtitleProbeHeaders(raw)).text
+                            }.getOrNull()
+                        }
+                        if (text.isNullOrBlank()) return@withPermit
+                        val tracks = SubtitleKit.fromMaster(ManifestKit.parseMaster(text, raw.url), raw.url)
+                        FastStartCache.markSubtitlesProbed(raw.url)
+                        if (tracks.isEmpty()) return@withPermit
+                        FastStartCache.putSubtitles(raw.url, tracks)
+                        deliver(raw, tracks)
                     }
-                    if (text.isNullOrBlank()) return@async
-                    val tracks = SubtitleKit.fromMaster(ManifestKit.parseMaster(text, raw.url), raw.url)
-                    FastStartCache.markSubtitlesProbed(raw.url)
-                    if (tracks.isEmpty()) return@async
-                    FastStartCache.putSubtitles(raw.url, tracks)
-                    deliver(raw, tracks)
                 }
             }.awaitAll()
         }
@@ -669,7 +731,11 @@ object StreamEngine {
             (u.contains("hscow.com") && (u.contains("/myhls/") || u.contains("/hls_mps/")))
     }
 
-    private suspend fun hlsLooksLikeImageOrAd(raw: RawStream, master: String?): Boolean {
+    private suspend fun hlsLooksLikeImageOrAd(
+        raw: RawStream,
+        master: String?,
+        parsed: ManifestKit.MasterPlaylist? = null,
+    ): Boolean {
         if (!raw.serverId.equals("multimovies", true) && !raw.serverId.equals("gdmirror", true)) return false
         if (raw.verified) return false
         if (knownImageHls(raw)) return true
@@ -681,8 +747,10 @@ object StreamEngine {
             PlaybackHeaders.originOf(raw.referer ?: headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
                 ?.let { headers["Origin"] = it }
         }
-        val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return true
-        val playlist = ManifestKit.parseMaster(playlistText, raw.url) ?: return false
+        val playlist = parsed ?: run {
+            val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return true
+            ManifestKit.parseMaster(playlistText, raw.url)
+        } ?: return false
         val variant = playlist.variants.maxByOrNull { it.height } ?: return false
         val child = fetchText(variant.url, raw.referer, 5, headers) ?: return true
         val first = child.lineSequence().map { it.trim() }
