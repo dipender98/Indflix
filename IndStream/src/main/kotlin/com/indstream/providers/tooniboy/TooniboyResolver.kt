@@ -2,7 +2,6 @@ package com.indstream.providers.tooniboy
 
 import com.indstream.Config
 import com.indstream.util.AnimeKit
-import com.indstream.util.manifestAudioLabel
 import android.util.Log
 import com.lagradost.cloudstream3.app
 import java.net.URLEncoder
@@ -28,6 +27,7 @@ import com.indstream.catalog.TitleMatch
 import com.indstream.catalog.TmdbService
 import com.indstream.util.FileHostKit
 import com.indstream.util.HostMedia
+import com.indstream.util.HostProbe
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -65,7 +65,6 @@ object TooniboyResolver : ProviderResolver {
     internal data class Card(val title: String, val url: String, val movie: Boolean)
     internal data class Mirror(val name: String, val url: String)
     private data class Page(val text: String, val url: String)
-    private data class Probe(val master: String, val height: Int, val label: String)
 
     private suspend fun resolveFor(
         spec: ServerSpec,
@@ -257,7 +256,7 @@ object TooniboyResolver : ProviderResolver {
             page.url,
             mapOf("Referer" to page.url, "Origin" to origin),
         )
-        val probe = probeHls(masterUrl, headers) ?: return null
+        val probe = FileHostKit.probeHls(masterUrl, headers) ?: return null
         if (probe.height in 1 until Config.MIN_HEIGHT) return null
         return RawStream(
             serverId = spec.id,
@@ -266,7 +265,7 @@ object TooniboyResolver : ProviderResolver {
             isM3u8 = true,
             referer = page.url,
             qualityHint = probe.height,
-            audioLabel = probe.label,
+            audioLabel = probe.audioLabel,
             mediaLabel = title,
             inlineManifest = probe.master,
             extraHeaders = headers,
@@ -314,7 +313,7 @@ object TooniboyResolver : ProviderResolver {
             "$origin/",
             mapOf("Referer" to "$origin/", "Origin" to origin),
         )
-        val probe = probeHls(masterUrl, headers) ?: return null
+        val probe = FileHostKit.probeHls(masterUrl, headers) ?: return null
         if (probe.height in 1 until Config.MIN_HEIGHT) return null
         return RawStream(
             serverId = spec.id,
@@ -323,7 +322,7 @@ object TooniboyResolver : ProviderResolver {
             isM3u8 = true,
             referer = "$origin/",
             qualityHint = probe.height,
-            audioLabel = probe.label,
+            audioLabel = probe.audioLabel,
             mediaLabel = title,
             inlineManifest = probe.master,
             extraHeaders = headers,
@@ -477,7 +476,7 @@ object TooniboyResolver : ProviderResolver {
             referer,
             mapOf("Referer" to referer, "Origin" to origin),
         )
-        val probe = if (media.isM3u8) probeHls(media.url, headers)
+        val probe = if (media.isM3u8) FileHostKit.probeHls(media.url, headers)
         else probeDirect(media.url, headers)
         if (media.isM3u8 && probe == null) return null
         val height = probe?.height?.takeIf { it > 0 } ?: media.height
@@ -489,7 +488,7 @@ object TooniboyResolver : ProviderResolver {
             isM3u8 = media.isM3u8,
             referer = referer,
             qualityHint = height,
-            audioLabel = probe?.label.orEmpty(),
+            audioLabel = probe?.audioLabel.orEmpty(),
             mediaLabel = title,
             inlineManifest = probe?.master?.takeIf { it.isNotBlank() },
             extraHeaders = headers,
@@ -664,7 +663,7 @@ object TooniboyResolver : ProviderResolver {
             mapOf("Referer" to referer, "Origin" to origin),
         )
         val hls = url.contains(".m3u8", true)
-        val probe = if (hls) probeHls(url, headers) else probeDirect(url, headers)
+        val probe = if (hls) FileHostKit.probeHls(url, headers) else probeDirect(url, headers)
         if (probe == null && hls) return null
         if (probe != null && probe.height in 1 until Config.MIN_HEIGHT) return null
         return RawStream(
@@ -674,7 +673,7 @@ object TooniboyResolver : ProviderResolver {
             isM3u8 = hls,
             referer = referer,
             qualityHint = probe?.height ?: 0,
-            audioLabel = probe?.label.orEmpty(),
+            audioLabel = probe?.audioLabel.orEmpty(),
             mediaLabel = title,
             inlineManifest = probe?.master,
             extraHeaders = headers,
@@ -682,81 +681,13 @@ object TooniboyResolver : ProviderResolver {
         )
     }
 
-    private suspend fun probeHls(url: String, headers: Map<String, String>): Probe? {
-        val master = fetchMediaText(url, headers, 6) ?: return null
-        if (!master.contains("#EXTM3U", true)) return null
-        val first = master.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
-            ?: return null
-        val childUrl = ManifestKit.resolveUrl(url, first)
-        val segment = if (master.contains("#EXT-X-STREAM-INF", true)) {
-            val child = fetchMediaText(childUrl, headers, 6) ?: return null
-            val line = child.lineSequence()
-                .map { it.trim() }
-                .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
-                ?: return null
-            ManifestKit.resolveUrl(childUrl, line)
-        } else childUrl
-        if (!probeSegment(segment, headers)) return null
-        return Probe(master, ManifestKit.bestHeightOf(master, url), manifestAudioLabel(master))
-    }
-
-    private suspend fun probeDirect(url: String, headers: Map<String, String>): Probe? {
-        if (!probeSegment(url, headers)) return null
-        return Probe("", LinkNaming.qualityHeight(url, ""), "")
-    }
-
-    internal suspend fun probeSegment(url: String, headers: Map<String, String>): Boolean =
-        probeSegmentOnce(url, headers) || probeSegmentOnce(url, withoutPlaybackHeaders(headers))
-
-    private suspend fun probeSegmentOnce(url: String, headers: Map<String, String>): Boolean {
-        val response = withTimeoutOrNull(4_000L) {
-            runCatching {
-                app.get(
-                    url,
-                    timeout = 4,
-                    headers = headers + mapOf("Range" to "bytes=0-2047", "Accept-Encoding" to "identity"),
-                )
-            }.getOrNull()
-        } ?: return false
-        if (response.code !in 200..299) return false
-        val type = response.headers["Content-Type"].orEmpty().lowercase()
-        if (type.startsWith("image/") || type.startsWith("font/") ||
-            type.contains("text/html") || type.contains("json")
-        ) {
-            return false
-        }
-        val head = withTimeoutOrNull(4_000L) {
-            runCatching {
-                response.body.byteStream().use { input ->
-                    val buffer = ByteArray(2048)
-                    val read = input.read(buffer)
-                    if (read <= 0) ByteArray(0) else buffer.copyOf(read)
-                }
-            }.getOrNull()
-        } ?: return false
-        return segmentHeadLooksPlayable(head)
-    }
-
-    internal fun segmentHeadLooksPlayable(head: ByteArray): Boolean {
-        if (head.isEmpty()) return false
-        val text = String(head, Charsets.ISO_8859_1)
-            .trimStart('\uFEFF', '\u0000', ' ', '\r', '\n', '\t')
-        if (text.isEmpty()) return false
-        return !text.startsWith("#EXTM3U") && !text.startsWith("<") &&
-            !text.startsWith("{") && !text.startsWith("[") &&
-            !text.startsWith("wOF2") && !text.startsWith("wOFF") &&
-            !text.startsWith("OTTO") && !text.startsWith("ttcf") &&
-            !text.startsWith("var ") && !text.startsWith("const ") &&
-            !text.startsWith("let ") && !text.startsWith("function") &&
-            !text.startsWith("(function") && !text.startsWith("!function") &&
-            !text.startsWith("import ") && !text.startsWith("/*") &&
-            !text.startsWith("//")
+    private suspend fun probeDirect(url: String, headers: Map<String, String>): HostProbe? {
+        if (!FileHostKit.probeSegment(url, headers)) return null
+        return HostProbe("", LinkNaming.qualityHeight(url, ""), "")
     }
 
     private suspend fun fetchPage(url: String, headers: Map<String, String> = htmlHeaders(REFERER)): Page? =
-        fetchPageOnce(url, headers) ?: fetchPageOnce(url, withoutPlaybackHeaders(headers))
+        fetchPageOnce(url, headers) ?: fetchPageOnce(url, FileHostKit.withoutPlaybackHeaders(headers))
 
     private suspend fun fetchPageOnce(url: String, headers: Map<String, String>): Page? =
         withTimeoutOrNull(12_000L) {
@@ -766,24 +697,6 @@ object TooniboyResolver : ProviderResolver {
                 if (response.isSuccessful && text.isNotBlank()) Page(text, response.url) else null
             }.getOrNull()
         }
-
-    private suspend fun fetchMediaText(
-        url: String,
-        headers: Map<String, String>,
-        timeoutSec: Long,
-    ): String? = fetchMediaTextOnce(url, headers, timeoutSec)
-        ?: fetchMediaTextOnce(url, withoutPlaybackHeaders(headers), timeoutSec)
-
-    private suspend fun fetchMediaTextOnce(
-        url: String,
-        headers: Map<String, String>,
-        timeoutSec: Long,
-    ): String? = withTimeoutOrNull(timeoutSec * 1000L) {
-        runCatching { app.get(url, timeout = timeoutSec, headers = headers).text }.getOrNull()
-    }
-
-    private fun withoutPlaybackHeaders(headers: Map<String, String>): Map<String, String> =
-        headers.filterKeys { !it.equals("Referer", true) && !it.equals("Origin", true) }
 
     private suspend fun fetchText(
         url: String,

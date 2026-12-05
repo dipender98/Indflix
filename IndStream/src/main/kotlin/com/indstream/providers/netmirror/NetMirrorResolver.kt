@@ -33,7 +33,6 @@ object NetMirrorResolver : ProviderResolver {
         val type = ctx.type
         val season = ctx.season
         val episode = ctx.episode
-        if (tmdbId == null) return emptyList()
         if (type != "movie" && (season <= 0 || episode <= 0)) return emptyList()
         return catching { resolveNetmirrorDirect(spec, tmdbId, type, season, episode) }
             .getOrElse { err ->

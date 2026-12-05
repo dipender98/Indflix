@@ -146,8 +146,9 @@ object MultiMoviesResolver : ProviderResolver {
                 }.awaitAll().flatten()
             }
             val out = resolved.map {
-                if (it.serverName != spec.name) it.copy(mediaLabel = title)
+                val normalized = if (it.serverName != spec.name) it.copy(mediaLabel = title)
                 else it.copy(serverId = spec.id, serverName = spec.name, mediaLabel = title)
+                if (normalized.verified) normalized else normalized.copy(verifyHlsContent = true)
             }.distinctBy { it.url }
             if (out.isNotEmpty()) return out.take(GatewayKit.MAX_FILE_LINKS)
         }

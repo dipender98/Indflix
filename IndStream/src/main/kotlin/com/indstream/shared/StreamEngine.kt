@@ -1,34 +1,27 @@
 package com.indstream.shared
 
 import android.util.Log
-import com.indstream.util.Reporting
 import com.indstream.util.FastStartCache
+import com.indstream.util.FileHostKit
 import com.indstream.util.catching
 import com.indstream.util.manifestAudioLabel
 import com.indstream.util.fetchText
 import com.indstream.util.isImageSegment
 import com.indstream.util.passesQualityFloor
-import com.indstream.providers.ResolverRegistry
-import com.indstream.providers.ResolveContext
 import com.indstream.providers.ResolveSupport
 import com.indstream.providers.addon.AddonResolver
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
-import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.jsoup.Jsoup
 
 import com.indstream.IndStream
 import com.indstream.Settings
@@ -262,7 +255,7 @@ object StreamEngine {
         if (streams.isEmpty()) return emitted
 
         val uniqueStreams = streams.distinctBy { it.url }
-        var liveSet = uniqueStreams.filterNot { knownImageHls(it) }
+        var liveSet = uniqueStreams.filterNot { FileHostKit.isImageOnlyHls(it.url) }
         if (!probeManifests) {
             val dead = withTimeoutOrNull(3000L) {
                 val permits = Semaphore(LIVENESS_CONCURRENCY)
@@ -273,7 +266,7 @@ object StreamEngine {
                                 permits.withPermit {
                                     HttpKit.aliveCheck(
                                         raw.url, raw.referer, raw.extraHeaders,
-                                        strict = raw.serverId.equals("gdmirror", true),
+                                        strict = raw.strictLiveness,
                                     ).takeIf { it == false }?.let { raw.url }
                                 }
                             }
@@ -328,7 +321,8 @@ object StreamEngine {
 
                 val master = (r.masterText ?: raw.inlineManifest)?.takeIf { !raw.isDash && isAdaptive }
                 val qualityTag = LinkNaming.qualityLabel(
-                    r.qualityHeights.ifEmpty { ManifestKit.availableHeights(master) },
+                    r.qualityHeights.ifEmpty { ManifestKit.availableHeights(master) }
+                        .ifEmpty { listOfNotNull(quality.takeIf { it > 0 }) },
                 )
                 val languages = r.audioLanguages.ifEmpty {
                     master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
@@ -722,23 +716,14 @@ object StreamEngine {
         return host.isNotEmpty() && host.contains('.')
     }
 
-    private fun knownImageHls(raw: RawStream): Boolean {
-        val u = raw.url.lowercase()
-        return u.contains("proxy.vidbolt.xyz") ||
-            u.contains("hanerix.com") ||
-            u.contains("morencius.com") ||
-            u.contains("dailytechdiscovery.cyou") ||
-            (u.contains("hscow.com") && (u.contains("/myhls/") || u.contains("/hls_mps/")))
-    }
-
     private suspend fun hlsLooksLikeImageOrAd(
         raw: RawStream,
         master: String?,
         parsed: ManifestKit.MasterPlaylist? = null,
     ): Boolean {
-        if (!raw.serverId.equals("multimovies", true) && !raw.serverId.equals("gdmirror", true)) return false
+        if (!raw.verifyHlsContent) return false
         if (raw.verified) return false
-        if (knownImageHls(raw)) return true
+        if (FileHostKit.isImageOnlyHls(raw.url)) return true
         val headers = LinkedHashMap(raw.extraHeaders)
         if (!headers.keys.any { it.equals("Referer", true) } && !raw.referer.isNullOrBlank()) {
             headers["Referer"] = raw.referer

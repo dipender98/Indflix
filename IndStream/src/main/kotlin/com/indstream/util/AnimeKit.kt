@@ -501,7 +501,7 @@ internal object AnimeKit {
                 async {
                     gate.withPermit { animeAbyssStream(spec, link, title) }
                 }
-            }.awaitAll().filterNotNull()
+            }.awaitAll().flatten()
         }
         out += abyssStreams
         animeRavokStream(spec, pageHtml, title)?.let { out += it }
@@ -536,19 +536,23 @@ internal object AnimeKit {
         spec: ServerSpec,
         link: AnimeAbyssLink,
         title: String,
-    ): RawStream? {
-        val resolved = AbyssProxy.resolve(link.url) ?: return null
-        if (resolved.height in 1 until Config.MIN_HEIGHT) return null
-        val audio = LinkNaming.languageLabel(link.language)
-        return RawStream(
-            serverId = spec.id, serverName = "${spec.name} Abyss",
-            url = resolved.url, isM3u8 = false,
-            qualityHint = resolved.height,
-            audioPriority = animeAudioPriority(audio),
-            audioLabel = audio,
-            mediaLabel = title,
-            verified = true,
-        )
+    ): List<RawStream> {
+        val resolved = AbyssProxy.resolveAll(link.url)
+        if (resolved.isEmpty()) return emptyList()
+        val linkAudio = LinkNaming.languageLabel(link.language)
+        return resolved.mapNotNull { stream ->
+            if (stream.height in 1 until Config.MIN_HEIGHT) return@mapNotNull null
+            val audio = linkAudio.ifBlank { LinkNaming.languageLabel(stream.audioLabel) }
+            RawStream(
+                serverId = spec.id, serverName = "${spec.name} Abyss",
+                url = stream.url, isM3u8 = false,
+                qualityHint = stream.height,
+                audioPriority = animeAudioPriority(audio),
+                audioLabel = audio,
+                mediaLabel = title,
+                verified = true,
+            )
+        }
     }
 
     internal suspend fun animeRavokStream(

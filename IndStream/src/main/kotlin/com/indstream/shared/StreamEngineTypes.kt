@@ -23,6 +23,11 @@ data class RawStream(
     val verified: Boolean = false,
 
     val probeMs: Long = 0,
+
+    // Provider-declared probing hints; the engine only reads them.
+    val strictLiveness: Boolean = false,
+    val verifyHlsContent: Boolean = false,
+    val refreshesCache: Boolean = false,
 )
 
 class CleanMissException(message: String) : Exception(message)

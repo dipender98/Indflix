@@ -335,6 +335,7 @@ object LinkNaming {
         return when {
             distinct.size > 4 -> "Multi Quality"
             distinct.size > 1 -> "(" + distinct.joinToString(", ") { "${it}p" } + ")"
+            distinct.size == 1 -> "${distinct[0]}p"
             else -> ""
         }
     }

@@ -1,6 +1,7 @@
 package Test
 
 import com.indstream.util.Base64Kit
+import com.indstream.util.FileHostKit
 import com.indstream.catalog.ServerFarm
 import com.indstream.providers.tooniboy.TooniboyResolver
 import com.sun.net.httpserver.HttpServer
@@ -107,19 +108,19 @@ class TooniboyTest {
 
     @Test
     fun rejectsNonMediaSegmentBodies() {
-        assertFalse(TooniboyResolver.segmentHeadLooksPlayable(ByteArray(0)))
-        assertFalse(TooniboyResolver.segmentHeadLooksPlayable("\u0000\u0000".toByteArray()))
-        assertFalse(TooniboyResolver.segmentHeadLooksPlayable("#EXTM3U\n#EXT-X-VERSION:6".toByteArray()))
-        assertFalse(TooniboyResolver.segmentHeadLooksPlayable("<html><body>blocked</body></html>".toByteArray()))
-        assertFalse(TooniboyResolver.segmentHeadLooksPlayable("""{"error":"denied"}""".toByteArray()))
-        assertFalse(TooniboyResolver.segmentHeadLooksPlayable("[]".toByteArray()))
+        assertFalse(FileHostKit.segmentHeadLooksPlayable(ByteArray(0)))
+        assertFalse(FileHostKit.segmentHeadLooksPlayable("\u0000\u0000".toByteArray()))
+        assertFalse(FileHostKit.segmentHeadLooksPlayable("#EXTM3U\n#EXT-X-VERSION:6".toByteArray()))
+        assertFalse(FileHostKit.segmentHeadLooksPlayable("<html><body>blocked</body></html>".toByteArray()))
+        assertFalse(FileHostKit.segmentHeadLooksPlayable("""{"error":"denied"}""".toByteArray()))
+        assertFalse(FileHostKit.segmentHeadLooksPlayable("[]".toByteArray()))
     }
 
     @Test
     fun acceptsTransportAndFragmentedMp4Segments() {
-        assertTrue(TooniboyResolver.segmentHeadLooksPlayable(byteArrayOf(0x47, 0x40, 0x00, 0x10)))
-        assertTrue(TooniboyResolver.segmentHeadLooksPlayable("\u0000\u0000\u0000\u0018ftypisom".toByteArray()))
-        assertTrue(TooniboyResolver.segmentHeadLooksPlayable(byteArrayOf(0x1A, 0x45.toByte(), 0xDF.toByte(), 0xA3.toByte())))
+        assertTrue(FileHostKit.segmentHeadLooksPlayable(byteArrayOf(0x47, 0x40, 0x00, 0x10)))
+        assertTrue(FileHostKit.segmentHeadLooksPlayable("\u0000\u0000\u0000\u0018ftypisom".toByteArray()))
+        assertTrue(FileHostKit.segmentHeadLooksPlayable(byteArrayOf(0x1A, 0x45.toByte(), 0xDF.toByte(), 0xA3.toByte())))
     }
 
     @Test
@@ -139,9 +140,9 @@ class TooniboyTest {
         server.start()
         try {
             val base = "http://127.0.0.1:${server.address.port}"
-            assertFalse(TooniboyResolver.probeSegment("$base/empty", emptyMap()))
-            assertFalse(TooniboyResolver.probeSegment("$base/playlist", emptyMap()))
-            assertTrue(TooniboyResolver.probeSegment("$base/media", emptyMap()))
+            assertFalse(FileHostKit.probeSegment("$base/empty", emptyMap()))
+            assertFalse(FileHostKit.probeSegment("$base/playlist", emptyMap()))
+            assertTrue(FileHostKit.probeSegment("$base/media", emptyMap()))
         } finally {
             server.stop(0)
         }

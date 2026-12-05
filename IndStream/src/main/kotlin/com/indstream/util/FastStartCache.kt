@@ -31,10 +31,8 @@ import com.indstream.util.SubtitleKit
             val now = System.currentTimeMillis()
             map.compute(key) { _, e ->
                 val existing = e?.takeIf { now <= it.expiresAt }?.streams.orEmpty()
-
-                val kept = if (streams.any { it.serverId.equals("gdmirror", true) }) {
-                    existing.filterNot { it.serverId.equals("gdmirror", true) }
-                } else existing
+                val replaced = streams.filter { it.refreshesCache }.map { it.serverId }.toSet()
+                val kept = if (replaced.isEmpty()) existing else existing.filterNot { it.serverId in replaced }
                 Entry((kept + streams).distinctBy { it.url }, now + TTL_MS)
             }
             if (map.size > MAX_ENTRIES) {

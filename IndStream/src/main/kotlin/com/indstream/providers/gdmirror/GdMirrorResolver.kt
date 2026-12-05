@@ -403,6 +403,8 @@ object GdMirrorResolver : ProviderResolver {
                 extraHeaders = playbackHeaders,
                 verified = true,
                 probeMs = probe.ms,
+                strictLiveness = true,
+                refreshesCache = true,
             )
         }
     }
