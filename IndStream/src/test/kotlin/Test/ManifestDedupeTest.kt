@@ -1,5 +1,6 @@
 package Test
 
+import com.indstream.util.LinkNaming
 import com.indstream.util.ManifestKit
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,6 +19,18 @@ class ManifestDedupeTest {
         assertTrue(cleaned.contains("v1080-hi.m3u8"))
         assertFalse(cleaned.contains("v1080-lo.m3u8"))
         assertTrue(cleaned.contains("""NAME="English""""))
+    }
+
+    @Test
+    fun labelsAvailableQualities() {
+        assertEquals(listOf(1080, 720), ManifestKit.availableHeights(MASTER))
+        assertEquals("(1080p, 720p, 360p)", LinkNaming.qualityLabel(listOf(360, 1080, 720, 720)))
+        assertEquals("Multi Quality", LinkNaming.qualityLabel(listOf(2160, 1080, 720, 480, 360)))
+        assertEquals("", LinkNaming.qualityLabel(listOf(1080)))
+        assertTrue(
+            LinkNaming.displayName("Server", "Hindi", qualityLabel = "(1080p, 720p)")
+                .contains("(1080p, 720p)"),
+        )
     }
 
     @Test

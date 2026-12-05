@@ -330,6 +330,15 @@ object LinkNaming {
         return if (parts.size >= 2) parts[parts.size - 2] else parts.firstOrNull().orEmpty()
     }
 
+    fun qualityLabel(heights: Iterable<Int>): String {
+        val distinct = heights.filter { it > 0 }.distinct().sortedDescending()
+        return when {
+            distinct.size > 4 -> "Multi Quality"
+            distinct.size > 1 -> "(" + distinct.joinToString(", ") { "${it}p" } + ")"
+            else -> ""
+        }
+    }
+
     fun displayName(
         serverName: String,
         audioLabel: String? = "",
@@ -338,6 +347,7 @@ object LinkNaming {
         mediaLabel: String? = null,
         originalLang: String? = null,
         hostLabel: String? = null,
+        qualityLabel: String? = null,
     ): String {
         val rawName = serverName.trim().ifBlank { "Server" }
         val named = baseName(rawName, subIndicator)
@@ -355,8 +365,13 @@ object LinkNaming {
         bitrateFromText(specSource).takeIf { it.isNotBlank() }?.let { iconItems += "⚡$it" }
         sizeLabel?.trim().orEmpty().takeIf { it.isNotBlank() }?.let { iconItems += "💾$it" }
         val iconPart = iconItems.joinToString(SEPARATOR)
-        return listOf(named, hostLabel?.trim().orEmpty(), iconPart, tagPart)
-            .filter { it.isNotBlank() }.joinToString(SEPARATOR)
+        return listOf(
+            named,
+            hostLabel?.trim().orEmpty(),
+            qualityLabel?.trim().orEmpty(),
+            iconPart,
+            tagPart,
+        ).filter { it.isNotBlank() }.joinToString(SEPARATOR)
     }
 
     fun priorityName(

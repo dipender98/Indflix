@@ -56,6 +56,20 @@ object ManifestKit {
         }
     }
 
+    fun availableHeights(text: String?): List<Int> {
+        if (text.isNullOrBlank()) return emptyList()
+        return normalizeHls(text).lineSequence()
+            .filter { it.trimStart().startsWith("#EXT-X-STREAM-INF", true) }
+            .mapNotNull { line ->
+                HLS_RESOLUTION.find(line)?.groupValues?.get(1)
+                    ?.substringAfter('x')?.substringAfter('X')?.toIntOrNull()
+            }
+            .filter { it > 0 }
+            .distinct()
+            .sortedDescending()
+            .toList()
+    }
+
     fun dedupeHlsMaster(text: String): String {
         val normalized = normalizeHls(text)
         if (!normalized.contains("#EXT-X-STREAM-INF", true)) return normalized

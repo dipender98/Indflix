@@ -317,6 +317,7 @@ object StreamEngine {
                 else ExtractorLinkType.VIDEO
 
                 val master = (r.masterText ?: raw.inlineManifest)?.takeIf { !raw.isDash && isAdaptive }
+                val qualityTag = LinkNaming.qualityLabel(ManifestKit.availableHeights(master))
                 val languages = master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
                 val variants = if (languages.size > 1) {
                     languages.map { lang ->
@@ -341,6 +342,7 @@ object StreamEngine {
                         mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
                         originalLang = originalLang,
                         hostLabel = LinkNaming.hostLabel(playUrl),
+                        qualityLabel = qualityTag,
                     )
                     val sourceLabel = LinkNaming.priorityName(
                         serverName = raw.serverName,
