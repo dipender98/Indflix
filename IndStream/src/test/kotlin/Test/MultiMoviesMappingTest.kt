@@ -1,8 +1,7 @@
 package Test
 
-import com.indstream.resolvers.gateway.MultiMoviesResolver
-
-import com.indstream.StreamEngine
+import com.indstream.providers.multimovies.MultiMoviesResolver
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -44,5 +43,57 @@ class MultiMoviesMappingTest {
     fun vidoutBodyFindsNestedMediaUrls() {
         val body = """{"sources":{"a":{"file":"https://cdn.example/a.m3u8?token=1"},"b":"not a url"}}"""
         assertEquals(listOf("https://cdn.example/a.m3u8?token=1"), MultiMoviesResolver.vidoutUrls(body))
+    }
+
+    @Test
+    fun cineverseProviderRecognizesModiplay() {
+        assertEquals(
+            "cineverse",
+            MultiMoviesResolver.multimoviesEmbedProvider(
+                "https://rozgarlelo.modiplay.xyz/embed/tmdb/movie?id=518497",
+            ),
+        )
+    }
+
+    @Test
+    fun cineverseLinksConvertToStreamingEndpoints() {
+        val links = LinkedHashSet<String>()
+        MultiMoviesResolver.collectCineverseLinks(
+            """<a href="https://hanerix.com/f/nczgdu6lzbn0">StreamHG</a>
+               <a href="https://minochinos.com/download/y7oq45innbsd">EarnVids</a>
+               <a href="https://morencius.com/v/abc123">EarnVids</a>""",
+            links,
+        )
+        assertEquals(
+            setOf(
+                "https://hanerix.com/e/nczgdu6lzbn0",
+                "https://minochinos.com/embed/y7oq45innbsd",
+                "https://morencius.com/v/abc123",
+            ),
+            links,
+        )
+    }
+
+    @Test
+    fun cineverseDownloadPagesFollowEpisodeNaming() {
+        assertEquals(
+            listOf("https://rozgarlelo.modiplay.xyz/download/liar-game-s01e01"),
+            MultiMoviesResolver.cineverseDownloadPages("Liar Game", null, "tv", 1, 1),
+        )
+        assertEquals(
+            listOf("https://rozgarlelo.modiplay.xyz/download/liar-game-s10e12"),
+            MultiMoviesResolver.cineverseDownloadPages("Liar Game", null, "tv", 10, 12),
+        )
+        assertEquals(
+            listOf("https://rozgarlelo.modiplay.xyz/download/liar-game-s01e01"),
+            MultiMoviesResolver.cineverseDownloadPages("Liar Game (2026)", null, "tv", 1, 1),
+        )
+        assertEquals(
+            listOf(
+                "https://rozgarlelo.modiplay.xyz/download/inception",
+                "https://rozgarlelo.modiplay.xyz/download/inception-2010",
+            ),
+            MultiMoviesResolver.cineverseDownloadPages("Inception", "2010", "movie", 0, 0),
+        )
     }
 }

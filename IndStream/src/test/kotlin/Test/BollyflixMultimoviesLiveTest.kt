@@ -1,7 +1,7 @@
 package Test
 
-import com.indstream.ServerFarm
-import com.indstream.StreamEngine
+import com.indstream.catalog.ServerFarm
+import com.indstream.shared.StreamEngine
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 

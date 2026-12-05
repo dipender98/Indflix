@@ -4,7 +4,10 @@ import android.content.Context
 import android.widget.Toast
 import com.indstream.foryou.AppSession
 import com.indstream.foryou.ForYouRefresh
-import com.indstream.resolvers.AddonResolver
+import com.indstream.providers.addon.AddonResolver
+
+import com.indstream.catalog.Catalogue
+import com.indstream.util.M3uPlaylists
 
 object Settings {
 

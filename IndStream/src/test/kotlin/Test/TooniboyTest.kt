@@ -1,7 +1,8 @@
 package Test
 
-import com.indstream.ServerFarm
-import com.indstream.resolvers.TooniboyResolver
+import com.indstream.util.Base64Kit
+import com.indstream.catalog.ServerFarm
+import com.indstream.providers.tooniboy.TooniboyResolver
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
@@ -10,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.json.JSONObject
 
 class TooniboyTest {
 
@@ -19,7 +21,7 @@ class TooniboyTest {
         assertEquals("moviebox", first.id)
         val tooniboy = ServerFarm.allServers.first { it.id == "tooniboy" }
         assertEquals(3, ServerFarm.allServers.indexOf(tooniboy))
-        assertEquals("Tooniboy", tooniboy.name)
+        assertEquals("ToonStream", tooniboy.name)
         assertEquals("tooniboy", TooniboyResolver.id)
         assertTrue(tooniboy.animeOnly)
         assertEquals("https://tooniboy.xyz/", tooniboy.referer)
@@ -151,5 +153,39 @@ class TooniboyTest {
         assertEquals(2, filesforever)
         assertTrue(TooniboyResolver.embedPriority("https://abyssplayer.com/yAotaWZQd") > filesforever)
         assertTrue(TooniboyResolver.embedPriority("https://unknown.example/embed/x") > filesforever)
+    }
+
+    @Test
+    fun parseMirrorsBuildsStreamingUrls() {
+        val mresult = JSONObject()
+            .put("streamhg", "abc123")
+            .put("earnvids", "def456")
+            .put("byse", "ghi789")
+        val sources = JSONObject()
+            .put(
+                "streamhg",
+                JSONObject().put("friendlyName", "streamhg").put("siteUrl", "https://hanerix.com/e/"),
+            )
+            .put(
+                "earnvids",
+                JSONObject().put("friendlyName", "earnvids").put("siteUrl", "https://morencius.com/v/"),
+            )
+            .put(
+                "byse",
+                JSONObject().put("friendlyName", "byse").put("siteUrl", "https://bysetayico.com/e/"),
+            )
+        val body = JSONObject()
+            .put("sources", sources)
+            .put("mresult", Base64Kit.encode(mresult.toString().toByteArray()))
+            .toString()
+
+        assertEquals(
+            setOf(
+                "StreamHG" to "https://hanerix.com/e/abc123",
+                "EarnVids" to "https://morencius.com/v/def456",
+                "Byse" to "https://bysetayico.com/e/ghi789",
+            ),
+            TooniboyResolver.parseMirrors(body).map { it.name to it.url }.toSet(),
+        )
     }
 }

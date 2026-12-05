@@ -1,12 +1,11 @@
 package Test
 
-import com.indstream.kit.GatewayKit
-import com.indstream.resolvers.gateway.MoviesDriveResolver
-
-import com.indstream.ServerFarm
-import com.indstream.ServerIdType
-import com.indstream.ServerSpeed
-import com.indstream.StreamEngine
+import com.indstream.util.GatewayKit
+import com.indstream.providers.moviesdrive.MoviesDriveResolver
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerIdType
+import com.indstream.catalog.ServerSpeed
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

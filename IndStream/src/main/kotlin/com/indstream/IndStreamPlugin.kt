@@ -28,8 +28,27 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.selects.select
 
-import com.indstream.resolvers.MovieBoxResolver
-import com.indstream.kit.FastStartCache
+import com.indstream.providers.moviebox.MovieBoxResolver
+import com.indstream.util.FastStartCache
+
+import com.indstream.catalog.Catalogue
+import com.indstream.catalog.ImdbService
+import com.indstream.catalog.SearchRank
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerIdType
+import com.indstream.catalog.TmdbService
+import com.indstream.catalog.TmdbUrlParser
+import com.indstream.shared.RawStream
+import com.indstream.shared.StreamEngine
+import com.indstream.util.Btttr
+import com.indstream.util.HttpKit
+import com.indstream.util.LocalStreamBridge
+import com.indstream.util.M3uPlaylists
+import com.indstream.util.ManifestKit
+import com.indstream.util.ManifestLanguageProxy
+import com.indstream.util.SubtilesProvider
+import com.indstream.util.WyzieSubs
+
 @CloudstreamPlugin
 class IndStream : Plugin() {
     override fun load(context: Context) {
@@ -254,7 +273,7 @@ class IndStreamProvider : MainAPI() {
     private fun playlistQuality(height: Int): SearchQuality? = when {
         height >= 2160 -> SearchQuality.FourK
         height >= 1080 -> SearchQuality.HQ
-        height >= 720 -> SearchQuality.HD
+        height >= Config.MIN_HEIGHT -> SearchQuality.HD
         height > 0 -> SearchQuality.SD
         else -> null
     }
@@ -578,6 +597,7 @@ class IndStreamProvider : MainAPI() {
             metaDeferred.await()?.imdbId
         }
         val emitted = java.util.concurrent.atomic.AtomicInteger(0)
+        val emitGuard = StreamEngine.EmitGuard()
         val subtitleSink = SubtitleSink(subtitleCallback)
 
         fun releaseMeta() {
@@ -600,6 +620,7 @@ class IndStreamProvider : MainAPI() {
                 originalLangNow(),
                 probeManifests = false,
                 onSubtitle = subtitleSink::emit,
+                guard = emitGuard,
             )
             val subsJob = fastStartScope.async {
                 val imdb = imdbWithRetry({ metaDeferred.await()?.imdbId }, tmdbId, type, urlImdb)
@@ -617,6 +638,7 @@ class IndStreamProvider : MainAPI() {
                         originalLangNow(),
                         probeManifests = false,
                         onSubtitle = subtitleSink::emit,
+                        guard = emitGuard,
                     )
                 }
                 val grown = FastStartCache.get(cacheKey)
@@ -627,6 +649,7 @@ class IndStreamProvider : MainAPI() {
                     originalLangNow(),
                     probeManifests = false,
                     onSubtitle = subtitleSink::emit,
+                    guard = emitGuard,
                 )
             }
             android.util.Log.i("IndStream", "TAP#$tap replay done (+live tail: ${if (warm != null) "yes" else "no"}), " +
@@ -661,6 +684,7 @@ class IndStreamProvider : MainAPI() {
                         originalLangNow(),
                         probeManifests = false,
                         onSubtitle = subtitleSink::emit,
+                        guard = emitGuard,
                     )
                     return true
                 }
@@ -704,6 +728,7 @@ class IndStreamProvider : MainAPI() {
                 onResolved = { labels -> FastStartCache.patchLabels(cacheKey, labels) },
                 onManifest = { manifests -> FastStartCache.patchManifests(cacheKey, manifests) },
                 onHeight = { heights -> FastStartCache.patchHeights(cacheKey, heights) },
+                guard = emitGuard,
             )
         }
 

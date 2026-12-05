@@ -1,9 +1,8 @@
 package Test
 
-import com.indstream.kit.GatewayKit
-import com.indstream.resolvers.gateway.FourKHDHubResolver
-
-import com.indstream.StreamEngine
+import com.indstream.util.GatewayKit
+import com.indstream.providers.fourkhdhub.FourKHDHubResolver
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -13,9 +12,9 @@ class FourKHDHubTest {
 
     @Test
     fun fourkhdhub_present() {
-        val s = com.indstream.ServerFarm.allServers.first { it.id == "4khdhub" }
+        val s = com.indstream.catalog.ServerFarm.allServers.first { it.id == "4khdhub" }
         assertEquals("4KHDHub", s.name)
-        assertEquals(com.indstream.ServerIdType.TMDB, s.idType)
+        assertEquals(com.indstream.catalog.ServerIdType.TMDB, s.idType)
         assertEquals(70, s.timeoutSec)
         assertTrue(s.supports4k)
         assertTrue(s.downloadFriendly)

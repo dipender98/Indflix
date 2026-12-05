@@ -1,6 +1,6 @@
 package com.indstream.foryou
 
-import com.indstream.HttpKit
+import com.indstream.util.HttpKit
 import com.indstream.Settings
 import com.lagradost.cloudstream3.app
 import java.net.URLEncoder

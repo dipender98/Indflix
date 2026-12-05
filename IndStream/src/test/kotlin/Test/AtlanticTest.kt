@@ -1,10 +1,10 @@
 package Test
 
-import com.indstream.LinkNaming
-import com.indstream.ServerFarm
-import com.indstream.ServerIdType
-import com.indstream.StreamEngine
-import com.indstream.resolvers.AtlanticResolver
+import com.indstream.util.LinkNaming
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerIdType
+import com.indstream.shared.StreamEngine
+import com.indstream.providers.atlantic.AtlanticResolver
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -1,8 +1,7 @@
 package Test
 
-import com.indstream.resolvers.VidriftResolver
-
-import com.indstream.StreamEngine
+import com.indstream.providers.vidrift.VidriftResolver
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

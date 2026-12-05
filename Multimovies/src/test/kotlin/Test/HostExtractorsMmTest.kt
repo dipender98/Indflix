@@ -1,5 +1,6 @@
 package Test
 
+import com.multimovies.ModiplayExtractor
 import com.multimovies.bingrBody
 import com.multimovies.isMediaUrl
 import com.multimovies.parseFilmuSources
@@ -28,6 +29,25 @@ class HostExtractorsMmTest {
     fun modiplayEmptyOnBlank() {
         assertTrue(parseModiplayStreams("", "https://x.com/").isEmpty())
         assertTrue(parseModiplayStreams("<html></html>", "https://x.com/").isEmpty())
+    }
+
+    @Test
+    fun cineverseFileHostsConvertToStreamingEndpoints() {
+        val out = LinkedHashSet<String>()
+        ModiplayExtractor.collectFileHostLinks(
+            """<a href="https://hanerix.com/f/nczgdu6lzbn0">StreamHG</a>
+               <a href="https://minochinos.com/download/y7oq45innbsd">EarnVids</a>
+               <a href="https://morencius.com/v/abc123">EarnVids</a>""",
+            out,
+        )
+        assertEquals(
+            setOf(
+                "https://hanerix.com/e/nczgdu6lzbn0",
+                "https://minochinos.com/embed/y7oq45innbsd",
+                "https://morencius.com/v/abc123",
+            ),
+            out,
+        )
     }
 
     @Test

@@ -44,7 +44,7 @@ import com.indstream.foryou.AiService
 import com.indstream.foryou.ForYouEngine
 import com.indstream.foryou.ForYouRefresh
 import com.indstream.foryou.SimklHistory
-import com.indstream.resolvers.AddonResolver
+import com.indstream.providers.addon.AddonResolver
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +57,15 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+
+import com.indstream.catalog.Catalogue
+import com.indstream.catalog.ServerFarm
+import com.indstream.catalog.ServerSpec
+import com.indstream.catalog.ServerSpeed
+import com.indstream.catalog.TmdbService
+import com.indstream.shared.StreamEngine
+import com.indstream.util.M3uPlaylists
+import com.indstream.util.WyzieSubs
 
 object SettingsUi {
 

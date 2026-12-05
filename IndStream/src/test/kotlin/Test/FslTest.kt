@@ -1,8 +1,7 @@
 package Test
 
-import com.indstream.resolvers.gateway.FslResolver
-
-import com.indstream.StreamEngine
+import com.indstream.providers.fsl.FslResolver
+import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -13,9 +12,9 @@ class FslTest {
 
     @Test
     fun fsl_present() {
-        val s = com.indstream.ServerFarm.allServers.first { it.id == "fsl" }
+        val s = com.indstream.catalog.ServerFarm.allServers.first { it.id == "fsl" }
         assertEquals("FSL", s.name)
-        assertEquals(com.indstream.ServerIdType.TMDB, s.idType)
+        assertEquals(com.indstream.catalog.ServerIdType.TMDB, s.idType)
         assertEquals("https://vegamovies.latino/", s.movieUrl)
         assertEquals("https://vegamovies.latino/", s.tvUrl)
         assertEquals("https://vegamovies.latino/", s.referer)
