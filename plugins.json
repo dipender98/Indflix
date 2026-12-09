@@ -19,7 +19,28 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-8b0dc16afa41b9cd37947febb4dfde15b25a2057147608a920d66a041ee5d6d5"
+        "fileHash": "sha256-5cdd3ab0dfba210bd9081fcb6a9ce69ee2fe43a5188bbe8787f48d2273afe339"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Kartoon.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "Kartoon",
+        "internalName": "Kartoon",
+        "authors": [
+            "Indflix"
+        ],
+        "description": "CloudStream provider for cartoons and family titles from the main site, with TMDB metadata fallback and live-fill download servers.",
+        "fileSize": 53281,
+        "repositoryUrl": "https://github.com/dipender98/Indflix",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Kartoon/icon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-309d1695160d53c84067e0112c0581a18fed2fcc77a7d015e48919a5712f4d9e"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Multimovies.cs3",
@@ -43,7 +64,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Multimovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-0e61c1d855266f76d8c4362fe3b00e871416177e2bc9954fd4a4480a66328789"
+        "fileHash": "sha256-0c03aa1d4c2eb718a789e5e486c90bc3636bba478800cc9bcf5e372fd459148e"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Vegamovies.cs3",
@@ -64,6 +85,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-74a60aad5b002ccfdf68d5f462b14382cae7237c50ed7318688ed08950cfa218"
+        "fileHash": "sha256-1497a661bf09a53ce5345e7d7382794e7a8e7afd06dcc15874472897dc133deb"
     }
 ]
