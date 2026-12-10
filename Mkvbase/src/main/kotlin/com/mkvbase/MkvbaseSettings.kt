@@ -267,6 +267,7 @@ object MkvbaseSettings {
 
         var closing = false
         var verifying = false
+        var loadRetried = false
 
         val statusText = label(
             if (savedNow) {
@@ -306,6 +307,12 @@ object MkvbaseSettings {
         }
         cookieManager.flush()
 
+        val loadHeaders = mapOf("Accept-Language" to "en-US,en;q=0.9")
+
+        fun loadSite() {
+            webView.loadUrl(MkvbaseProvider.SEED, loadHeaders)
+        }
+
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (newProgress >= 100) {
@@ -324,6 +331,7 @@ object MkvbaseSettings {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                loadRetried = false
                 progress.visibility = View.INVISIBLE
                 if (!verifying && !closing) {
                     statusText.text = "Page loaded - complete any check, then tap Verify & Save."
@@ -340,31 +348,19 @@ object MkvbaseSettings {
                 }
             }
 
-            @Suppress("DEPRECATION")
-            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                val target = url.orEmpty()
-                return if (target.startsWith("http")) {
-                    view?.loadUrl(target)
-                    true
-                } else {
-                    false
-                }
-            }
-
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame != true) return
                 Log.w("Vault", "settings: page load error ${error?.errorCode}")
+                if (!loadRetried && !closing) {
+                    loadRetried = true
+                    loadSite()
+                    return
+                }
                 progress.visibility = View.INVISIBLE
                 if (!verifying && !closing) {
                     statusText.text = "Page failed to load - tap Reload to try again."
                 }
             }
-        }
-
-        val loadHeaders = mapOf("Accept-Language" to "en-US,en;q=0.9")
-
-        fun loadSite() {
-            webView.loadUrl(MkvbaseProvider.SEED, loadHeaders)
         }
 
         val webContainer = FrameLayout(context).apply {
@@ -484,8 +480,6 @@ object MkvbaseSettings {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
-        dialog.window?.statusBarColor = SURFACE
-        dialog.window?.navigationBarColor = SURFACE
         dialog.show()
 
         webView.post {
