@@ -19,19 +19,19 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-6f1e7ccff8b692bb207f17775e385a2838afaa35d67bcd594a7fb8ed14b25136"
+        "fileHash": "sha256-589644bacb10a392b0cea26f2815ed11cbb654ce0b67bebe4b08cde3d030326c"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Mkvbase.cs3",
         "status": 1,
-        "version": 3,
+        "version": 4,
         "name": "Mkvbase",
         "internalName": "Mkvbase",
         "authors": [
             "Indflix"
         ],
         "description": "CloudStream provider that searches a curated release link vault with TMDB metadata and multi-language audio labels.",
-        "fileSize": 43074,
+        "fileSize": 46382,
         "repositoryUrl": "https://github.com/dipender98/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -40,7 +40,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Mkvbase/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-9bcdac8d17e0cfe8e6820a970a70f0b8cba392306049f2605533cf1dea7be8ea"
+        "fileHash": "sha256-c35cc9968fa2206c4862ec67f13c8a49cb1a71c7aef4d0711cb6ad9d7368131f"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Vegamovies.cs3",
@@ -61,6 +61,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-af1ecd936ce21fcd731d4be87d1baee927a703d3df7390b6e6e51ccadc4794c5"
+        "fileHash": "sha256-4f8cec624fc9dee6c932ded01db0e443f172ac3c15a7a4d1911d014efbe0fccc"
     }
 ]
