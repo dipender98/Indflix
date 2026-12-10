@@ -21,6 +21,7 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -36,6 +37,7 @@ object MkvbaseSettings {
 
     private const val PREFS = "mkvbase_settings"
     private const val COOKIES = "cookies"
+    private const val USER_AGENT = "user_agent"
 
     @Volatile
     private var appContext: Context? = null
@@ -46,14 +48,44 @@ object MkvbaseSettings {
     @Volatile
     private var loaded = false
 
+    @Volatile
+    private var cachedUserAgent: String? = null
+
+    @Volatile
+    private var uaLoaded = false
+
     fun init(context: Context) {
         appContext = context.applicationContext
         load()
+        loadUserAgent()
     }
 
     fun cookies(): String {
         if (!loaded) load()
         return cachedCookies.orEmpty()
+    }
+
+    fun userAgent(): String {
+        if (!uaLoaded) loadUserAgent()
+        return cachedUserAgent.orEmpty()
+    }
+
+    fun saveUserAgent(raw: String) {
+        val value = raw.trim()
+        runCatching {
+            appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putString(USER_AGENT, value)?.apply()
+        }
+        cachedUserAgent = value
+        uaLoaded = true
+    }
+
+    private fun loadUserAgent() {
+        val ctx = appContext ?: return
+        cachedUserAgent = runCatching {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(USER_AGENT, "").orEmpty()
+        }.getOrDefault("")
+        uaLoaded = true
     }
 
     fun save(context: Context, raw: String) {
@@ -69,6 +101,7 @@ object MkvbaseSettings {
 
     fun clear(context: Context) {
         save(context, "")
+        saveUserAgent("")
     }
 
     fun saveCookiesFromResponse(cookies: Map<String, String>) {
@@ -287,12 +320,13 @@ object MkvbaseSettings {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setBackgroundColor(Color.WHITE)
+            // Software rendering avoids blank surfaces on some devices.
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             settings.allowContentAccess = true
             settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.userAgentString = MkvbaseProvider.UA
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
         }
@@ -327,7 +361,14 @@ object MkvbaseSettings {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 progress.visibility = View.VISIBLE
-                if (!verifying && !closing) statusText.text = "Loading site..."
+                if (!verifying && !closing) {
+                    val shown = url?.takeIf { it.isNotBlank() }
+                    statusText.text = if (shown != null) {
+                        "Loading: " + if (shown.length > 56) shown.take(56) + "…" else shown
+                    } else {
+                        "Loading site..."
+                    }
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -360,6 +401,11 @@ object MkvbaseSettings {
                 if (!verifying && !closing) {
                     statusText.text = "Page failed to load - tap Reload to try again."
                 }
+            }
+
+            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                if (request?.isForMainFrame != true) return
+                Log.w("Vault", "settings: page http error ${errorResponse?.statusCode}")
             }
         }
 
@@ -431,6 +477,7 @@ object MkvbaseSettings {
                 statusText.text = "No cookies yet - complete any check on the page, then try again."
                 return
             }
+            val solvedUa = webView.settings.userAgentString.orEmpty()
             verifying = true
             verifyBtn.isEnabled = false
             verifyBtn.text = "Verifying..."
@@ -438,6 +485,7 @@ object MkvbaseSettings {
             Thread {
                 val result = runCatching {
                     save(context, captured)
+                    saveUserAgent(solvedUa)
                     val links = runBlocking { VaultClient(MkvbaseProvider.SEED).recentLinks() }
                     if (links.isNotEmpty()) {
                         "Verified - saved cookies work (${links.size} items)."

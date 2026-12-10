@@ -81,11 +81,11 @@ internal class VaultClient(
     // Signed searches consume a server-side sequence number, so they must not race.
     private val searchMutex = Mutex()
 
-    private val commonHeaders = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
-        "Accept-Language" to "en-US,en;q=0.9",
-    )
+    private val commonHeaders: Map<String, String>
+        get() = mapOf(
+            "User-Agent" to (MkvbaseSettings.userAgent().takeIf { it.isNotBlank() } ?: MkvbaseProvider.UA),
+            "Accept-Language" to "en-US,en;q=0.9",
+        )
 
     private fun seedSavedCookies() {
         val saved = parseCookieHeader(MkvbaseSettings.cookies())
