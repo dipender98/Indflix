@@ -16,7 +16,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.PathInterpolator
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -185,6 +184,7 @@ object MkvbaseSettings {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
         }
+        pages.addView(page)
 
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -360,16 +360,10 @@ object MkvbaseSettings {
             ),
         )
 
-        val enter = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
-        val exit = PathInterpolator(0.4f, 0f, 1f, 1f)
         fun dismissSheet() {
             if (closing) return
             closing = true
-            pages.animate().alpha(0f)
-                .setDuration(140)
-                .setInterpolator(exit)
-                .withEndAction { dialog.dismiss() }
-                .start()
+            dialog.dismiss()
         }
 
         dialog.setOnDismissListener {
@@ -438,14 +432,6 @@ object MkvbaseSettings {
         dialog.window?.statusBarColor = SURFACE
         dialog.window?.navigationBarColor = SURFACE
         dialog.show()
-
-        pages.alpha = 0f
-        pages.translationY = dp(12).toFloat()
-        pages.animate().alpha(1f).translationY(0f)
-            .setDuration(260)
-            .setInterpolator(enter)
-            .withLayer()
-            .start()
 
         webView.loadUrl(MkvbaseProvider.SEED)
     }
