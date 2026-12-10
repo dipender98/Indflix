@@ -68,8 +68,11 @@ internal class VaultClient(
 
     companion object {
         const val TAG = "Vault"
-        const val ENTROPY_MIN = 10
+        // The web client accumulates this from trusted pointer/key events;
+        // a typed search lands far above the bare floor, so send a mid-range value.
+        const val ENTROPY_SENT = 250
         private val SESSION_KEYS = listOf("mkv_client_key", "mkv_challenge", "mkv_seq")
+        private val REPLAY_KEYS = SESSION_KEYS + "cf_clearance"
     }
 
     private val sessionCookies = ConcurrentHashMap<String, String>()
@@ -85,10 +88,41 @@ internal class VaultClient(
     )
 
     private fun cookieHeader(): String? {
-        val parts = SESSION_KEYS.mapNotNull { k ->
+        val parts = REPLAY_KEYS.mapNotNull { k ->
             sessionCookies[k]?.takeIf { it.isNotBlank() }?.let { "$k=$it" }
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString("; ")
+    }
+
+    /**
+     * After a solver-backed response, harvest the clearance cookie it earned
+     * and replay it on plain requests. Without it every request re-enters
+     * the solver, whose page load consumes the one-shot sequence number a
+     * signed search was built with, so the retried request always mismatches.
+     */
+    private fun captureSolverCookies() {
+        val killer = cfKiller ?: return
+        runCatching {
+            val fromHeaders = runCatching {
+                killer.getCookieHeaders(base).toMultimap()["Cookie"]?.firstOrNull()
+            }.getOrNull()
+            val saved = killer.savedCookies
+            val savedEntry = saved[base]
+                ?: saved["mkvbase.site"]
+                ?: saved["https://mkvbase.site/"]
+                ?: saved.values.singleOrNull()
+            val parsed = LinkedHashMap<String, String>()
+            fromHeaders?.let { parsed.putAll(parseCookieHeader(it)) }
+            savedEntry?.let { parsed.putAll(it) }
+            parsed["cf_clearance"]?.takeIf { it.isNotBlank() }?.let {
+                sessionCookies["cf_clearance"] = it
+            }
+            for (k in SESSION_KEYS) {
+                if (sessionCookies[k].isNullOrBlank()) {
+                    parsed[k]?.takeIf { it.isNotBlank() }?.let { sessionCookies[k] = it }
+                }
+            }
+        }
     }
 
     private fun captureCookies(text: String, url: String, cookies: Map<String, String>) {
@@ -128,7 +162,7 @@ internal class VaultClient(
         }
         val solved = runCatching {
             val killer = cfKiller ?: CloudflareKiller().also { cfKiller = it }
-            app.get(url, timeout = 25, headers = headers, interceptor = killer)
+            app.get(url, timeout = 35, headers = headers, interceptor = killer)
         }.getOrNull()
         if (solved == null || isChallengeBody(solved.text)) {
             cfKiller = null
@@ -139,6 +173,7 @@ internal class VaultClient(
             return null
         }
         captureCookies(responseCookieText(solved), url, solved.cookies)
+        captureSolverCookies()
         return ApiResponse(solved.text, solved.code)
     }
 
@@ -166,7 +201,8 @@ internal class VaultClient(
         }
         runSignedSearch(clean)?.let { return@withLock it }
         // Signature/session mismatch: re-prime once, mirroring the web client.
-        sessionCookies.clear()
+        // Keep the clearance cookie so the retry stays on the plain path.
+        for (k in SESSION_KEYS) sessionCookies.remove(k)
         recentLinks()
         if (!hasSession()) return@withLock emptyList()
         runSignedSearch(clean) ?: emptyList()
@@ -187,7 +223,7 @@ internal class VaultClient(
         val t = System.currentTimeMillis()
         val encQuery = SearchSigning.xorHex(query, t)
         val pow = SearchSigning.powNonce(prefix, difficulty, encQuery)
-        val ent = ENTROPY_MIN
+        val ent = ENTROPY_SENT
         val sig = SearchSigning.hmacHex(clientKey, "$encQuery:$t:$seq:$pow:$ent")
         val url = "$base/api/links?q=$encQuery&t=$t&seq=$seq&pow=$pow&ent=$ent&sig=$sig"
 
@@ -224,4 +260,16 @@ internal class VaultClient(
             arr.optString(i).replace(Regex("""\s+"""), " ").trim().takeIf { it.isNotBlank() }
         }
     }
+}
+
+internal fun parseCookieHeader(line: String): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    for (part in line.split(';')) {
+        val eq = part.indexOf('=')
+        if (eq <= 0) continue
+        val name = part.substring(0, eq).trim()
+        val value = part.substring(eq + 1).trim()
+        if (name.isNotBlank()) out[name] = value
+    }
+    return out
 }

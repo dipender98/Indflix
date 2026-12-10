@@ -9,6 +9,7 @@ import com.mkvbase.SearchSigning
 import com.mkvbase.VaultClient
 import com.mkvbase.VaultLink
 import com.mkvbase.b64DecodeText
+import com.mkvbase.parseCookieHeader
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -215,6 +216,14 @@ class MkvbaseTest {
             ),
             urls,
         )
+    }
+
+    @Test
+    fun parseCookieHeader_readsPairs() {
+        val m = parseCookieHeader("mkv_seq=3; cf_clearance=abc-def_123; mkv_challenge=xyz:2")
+        assertEquals("3", m["mkv_seq"])
+        assertEquals("abc-def_123", m["cf_clearance"])
+        assertEquals("xyz:2", m["mkv_challenge"])
     }
 
     @Test
