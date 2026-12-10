@@ -1,11 +1,31 @@
 ﻿package com.mkvbase
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
-import android.widget.EditText
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.animation.PathInterpolator
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.roundToInt
 import kotlinx.coroutines.runBlocking
 
 object MkvbaseSettings {
@@ -68,60 +88,365 @@ object MkvbaseSettings {
     }
 
     fun openSettings(context: Context) {
-        val pad = (16 * context.resources.displayMetrics.density).toInt()
-        val layout = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-        }
-        val note = TextView(context).apply {
-            text = "Paste browser cookies for this source (for example cf_clearance=...). Saved cookies are reused for requests."
-        }
-        val input = EditText(context).apply {
-            setText(cookies())
-            hint = "cf_clearance=..."
-            minLines = 3
-            maxLines = 6
-        }
-        layout.addView(note)
-        layout.addView(input)
+        fun dp(v: Number): Int = (v.toFloat() * context.resources.displayMetrics.density).roundToInt()
 
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("Mkvbase settings")
-            .setView(layout)
-            .setPositiveButton("Save", null)
-            .setNeutralButton("Verify", null)
-            .setNegativeButton("Clear", null)
-            .create()
+        val SURFACE = Color.parseColor("#0F0F0F")
+        val SURFACE_LOW = Color.parseColor("#1F1F1F")
+        val BORDER = Color.parseColor("#3F3F3F")
+        val TEXT = Color.parseColor("#F1F1F1")
+        val TEXT_DIM = Color.parseColor("#AAAAAA")
+        val TEXT_MUTED = Color.parseColor("#909090")
+        val TEXT_FAINT = Color.parseColor("#717171")
+        val CONTROL = Color.parseColor("#E4E4E4")
+        val ON_CONTROL = Color.parseColor("#0F0F0F")
+        val HAIRLINE = Color.argb(28, 255, 255, 255)
 
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                save(context, input.text?.toString().orEmpty())
-                Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
+        fun withAlpha(color: Int, alpha: Int): Int =
+            Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
+        fun rounded(
+            color: Int,
+            radius: Number,
+            stroke: Number = 0,
+            strokeColor: Int = HAIRLINE,
+        ): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            if (stroke.toFloat() > 0f) setStroke(dp(stroke), strokeColor)
+        }
+
+        fun circle(color: Int, stroke: Number = 0, strokeColor: Int = HAIRLINE): GradientDrawable =
+            GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(color)
+                if (stroke.toFloat() > 0f) setStroke(dp(stroke), strokeColor)
             }
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                val value = input.text?.toString().orEmpty()
-                save(context, value)
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
-                Thread {
-                    val result = runCatching {
-                        val client = VaultClient(MkvbaseProvider.SEED)
-                        val links = runBlocking { client.recentLinks() }
-                        "Connection ok (${links.size} items)"
-                    }.getOrElse { "Connection failed" }
-                    runCatching {
-                        dialog.window?.decorView?.post {
-                            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
-                            Toast.makeText(context, result, Toast.LENGTH_LONG).show()
+
+        fun ripple(content: Drawable, color: Int = Color.argb(30, 255, 255, 255)): RippleDrawable =
+            RippleDrawable(ColorStateList.valueOf(color), content, null)
+
+        fun label(
+            value: String,
+            size: Float,
+            color: Int,
+            medium: Boolean = false,
+            spacing: Float = 0f,
+        ): TextView = TextView(context).apply {
+            text = value
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            setTextColor(color)
+            if (medium) typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            if (spacing > 0f) letterSpacing = spacing
+            includeFontPadding = false
+        }
+
+        fun pill(value: String, filled: Boolean = false): TextView =
+            label(value, 12f, if (filled) ON_CONTROL else TEXT_DIM, medium = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), 0, dp(16), 0)
+                background = ripple(
+                    StateListDrawable().apply {
+                        if (filled) {
+                            addState(intArrayOf(android.R.attr.state_focused), rounded(CONTROL, 999, 2, ON_CONTROL))
+                            addState(intArrayOf(), rounded(CONTROL, 999))
+                        } else {
+                            addState(intArrayOf(android.R.attr.state_focused), rounded(Color.TRANSPARENT, 999, 2, CONTROL))
+                            addState(intArrayOf(), rounded(Color.TRANSPARENT, 999, 1, BORDER))
                         }
-                    }
-                }.start()
+                    },
+                )
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(48),
+                )
             }
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                clear(context)
-                input.setText("")
-                Toast.makeText(context, "Cleared", Toast.LENGTH_SHORT).show()
+
+        fun dividerRow(): View = View(context).apply {
+            background = ColorDrawable(Color.argb(16, 255, 255, 255))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1),
+            )
+        }
+
+        val pages = FrameLayout(context).apply {
+            setBackgroundColor(SURFACE)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        val page = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(20), dp(16), dp(14))
+        }
+        val titleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(
+            label("Mkvbase settings", 22f, TEXT, medium = true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val closeBtn = pill("Close")
+        titleRow.addView(closeBtn)
+        header.addView(titleRow)
+        header.addView(
+            label("Open the site below, complete any check, then tap Verify & Save.", 13f, TEXT_DIM)
+                .apply { setPadding(0, dp(6), 0, 0) },
+        )
+        page.addView(header)
+        page.addView(dividerRow())
+
+        val toolbar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+        }
+        val backBtn = pill("Back")
+        backBtn.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(48),
+        ).apply { rightMargin = dp(8) }
+        val reloadBtn = pill("Reload")
+        toolbar.addView(backBtn)
+        toolbar.addView(reloadBtn)
+        toolbar.addView(View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+
+        val savedNow = cookies().isNotBlank()
+        val pillDot = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { rightMargin = dp(6) }
+        }
+        val pillText = label(if (savedNow) "Saved" else "Not set", 11f, TEXT_MUTED, medium = true)
+        val statePill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            addView(pillDot)
+            addView(pillText)
+        }
+        toolbar.addView(statePill)
+        page.addView(toolbar)
+
+        fun paintState(on: Boolean) {
+            pillText.text = if (on) "Saved" else "Not set"
+            pillText.setTextColor(if (on) CONTROL else TEXT_MUTED)
+            statePill.background = if (on) {
+                rounded(withAlpha(CONTROL, 26), 999)
+            } else {
+                rounded(Color.argb(14, 255, 255, 255), 999)
+            }
+            pillDot.background = if (on) circle(CONTROL) else circle(Color.TRANSPARENT, 1, TEXT_FAINT)
+        }
+        paintState(savedNow)
+
+        val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            visibility = View.INVISIBLE
+            isIndeterminate = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3),
+            )
+        }
+        page.addView(progress)
+
+        var closing = false
+        var verifying = false
+
+        val statusText = label(
+            if (savedNow) {
+                "Saved cookies present - complete any check below, then tap Verify & Save to refresh them."
+            } else {
+                "No saved cookies yet - complete any check below, then tap Verify & Save."
+            },
+            12f, TEXT_DIM,
+        ).apply {
+            setPadding(dp(20), dp(10), dp(20), 0)
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+
+        val webView = WebView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(Color.WHITE)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.userAgentString = MkvbaseProvider.UA
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+        }
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            cookieManager.setAcceptThirdPartyCookies(webView, true)
+        }
+        for ((name, value) in parseCookieHeader(cookies())) {
+            if (value.isNotBlank()) cookieManager.setCookie(MkvbaseProvider.SEED, "$name=$value")
+        }
+        cookieManager.flush()
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                progress.visibility = View.VISIBLE
+                if (!verifying && !closing) statusText.text = "Loading site..."
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                progress.visibility = View.INVISIBLE
+                if (!verifying && !closing) {
+                    statusText.text = "Page loaded - complete any check, then tap Verify & Save."
+                }
             }
         }
+
+        val webContainer = FrameLayout(context).apply {
+            setPadding(dp(12), dp(8), dp(12), 0)
+            addView(webView)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+            )
+        }
+        page.addView(webContainer)
+        page.addView(statusText)
+
+        val buttonRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(32))
+        }
+        val clearBtn = pill("Clear")
+        clearBtn.layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(10) }
+        val verifyBtn = pill("Verify & Save", true)
+        verifyBtn.layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+        buttonRow.addView(clearBtn)
+        buttonRow.addView(verifyBtn)
+        page.addView(buttonRow)
+
+        val sheet = FrameLayout(context).apply {
+            background = ColorDrawable(SURFACE)
+            addView(
+                pages,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            setOnApplyWindowInsetsListener { view, insets ->
+                @Suppress("DEPRECATION")
+                view.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+                insets
+            }
+        }
+
+        val dialog = Dialog(context, android.R.style.Theme_Material_NoActionBar)
+        dialog.setContentView(
+            sheet,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        val enter = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+        val exit = PathInterpolator(0.4f, 0f, 1f, 1f)
+        fun dismissSheet() {
+            if (closing) return
+            closing = true
+            pages.animate().alpha(0f)
+                .setDuration(140)
+                .setInterpolator(exit)
+                .withEndAction { dialog.dismiss() }
+                .start()
+        }
+
+        dialog.setOnDismissListener {
+            runCatching { webView.stopLoading() }
+            runCatching { (webView.parent as? ViewGroup)?.removeView(webView) }
+            runCatching { webView.destroy() }
+        }
+
+        fun verifyNow() {
+            if (verifying) return
+            cookieManager.flush()
+            val captured = (cookieManager.getCookie(MkvbaseProvider.SEED) ?: "").trim()
+            if (captured.isBlank()) {
+                statusText.text = "No cookies yet - complete any check on the page, then try again."
+                return
+            }
+            verifying = true
+            verifyBtn.isEnabled = false
+            verifyBtn.text = "Verifying..."
+            statusText.text = "Cookies captured - verifying connection..."
+            Thread {
+                val result = runCatching {
+                    save(context, captured)
+                    val links = runBlocking { VaultClient(MkvbaseProvider.SEED).recentLinks() }
+                    if (links.isNotEmpty()) {
+                        "Verified - saved cookies work (${links.size} items)."
+                    } else {
+                        "Saved, but verify got no items - complete any check again and retry."
+                    }
+                }.getOrElse { "Verify failed - could not reach the site." }
+                statusText.post {
+                    if (!closing) {
+                        statusText.text = result
+                        verifyBtn.isEnabled = true
+                        verifyBtn.text = "Verify & Save"
+                        paintState(cookies().isNotBlank())
+                    }
+                    verifying = false
+                }
+            }.start()
+        }
+
+        closeBtn.setOnClickListener { dismissSheet() }
+        backBtn.setOnClickListener { if (webView.canGoBack()) webView.goBack() }
+        reloadBtn.setOnClickListener { webView.reload() }
+        verifyBtn.setOnClickListener { verifyNow() }
+        clearBtn.setOnClickListener {
+            clear(context)
+            runCatching {
+                cookieManager.removeAllCookies(null)
+                cookieManager.flush()
+            }
+            paintState(false)
+            statusText.text = "Cleared. Reloading the site..."
+            webView.loadUrl(MkvbaseProvider.SEED)
+        }
+
+        dialog.window?.setBackgroundDrawable(ColorDrawable(SURFACE))
+        dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        dialog.window?.setDimAmount(0f)
+        dialog.window?.setWindowAnimations(0)
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        dialog.window?.statusBarColor = SURFACE
+        dialog.window?.navigationBarColor = SURFACE
         dialog.show()
+
+        pages.alpha = 0f
+        pages.translationY = dp(12).toFloat()
+        pages.animate().alpha(1f).translationY(0f)
+            .setDuration(260)
+            .setInterpolator(enter)
+            .withLayer()
+            .start()
+
+        webView.loadUrl(MkvbaseProvider.SEED)
     }
 }
