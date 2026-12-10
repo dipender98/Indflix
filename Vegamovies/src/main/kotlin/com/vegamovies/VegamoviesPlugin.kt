@@ -406,7 +406,7 @@ class VegamoviesProvider : MainAPI() {
     internal fun isSeries(permalink: String, categories: List<String>, rawTitle: String): Boolean {
         val hay = (permalink + " " + categories.joinToString(" ") + " " + rawTitle).lowercase()
         return Regex(
-            """season|series|-series|drama|anime|s\d{1,2}e\d{1,3}|web-?show|tv-show|\beps\b|multimovies\.|complete""",
+            """season|series|-series|drama|anime|s\d{1,2}e\d{1,3}|web-?show|tv-show|\beps\b|complete""",
         ).containsMatchIn(hay) && !Regex("""full movie|-movie\b""").containsMatchIn(hay)
     }
 

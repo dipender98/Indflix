@@ -55,7 +55,7 @@ project repository linked beside it.
 
    The CloudStream app, Gradle plugin (`com.lagradost.cloudstream3.gradle`),
    and the extractor registry (`loadExtractor`, `M3u8Helper.generateM3u8`)
-   that IndStream/Multimovies are built on. Dependency declared in
+   that IndStream is built on. Dependency declared in
    `build.gradle.kts` files.
 
 ==============================================================================
