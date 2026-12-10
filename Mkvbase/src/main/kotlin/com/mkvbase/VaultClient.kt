@@ -87,11 +87,26 @@ internal class VaultClient(
         "Accept-Language" to "en-US,en;q=0.9",
     )
 
-    private fun cookieHeader(): String? {
-        val parts = REPLAY_KEYS.mapNotNull { k ->
-            sessionCookies[k]?.takeIf { it.isNotBlank() }?.let { "$k=$it" }
+    private fun seedSavedCookies() {
+        val saved = parseCookieHeader(MkvbaseSettings.cookies())
+        for ((k, v) in saved) {
+            if (v.isNotBlank() && sessionCookies[k].isNullOrBlank()) {
+                sessionCookies[k] = v
+            }
         }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString("; ")
+    }
+
+    private fun cookieHeader(): String? {
+        seedSavedCookies()
+        val parts = LinkedHashMap<String, String>()
+        for (k in REPLAY_KEYS) {
+            sessionCookies[k]?.takeIf { it.isNotBlank() }?.let { parts[k] = it }
+        }
+        val saved = parseCookieHeader(MkvbaseSettings.cookies())
+        for ((k, v) in saved) {
+            if (v.isNotBlank() && !parts.containsKey(k)) parts[k] = v
+        }
+        return parts.entries.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     /**
@@ -122,24 +137,33 @@ internal class VaultClient(
                     parsed[k]?.takeIf { it.isNotBlank() }?.let { sessionCookies[k] = it }
                 }
             }
+            val toStore = LinkedHashMap<String, String>()
+            for (k in REPLAY_KEYS) {
+                sessionCookies[k]?.takeIf { it.isNotBlank() }?.let { toStore[k] = it }
+            }
+            if (toStore.isNotEmpty()) MkvbaseSettings.saveCookiesFromResponse(toStore)
         }
     }
 
     private fun captureCookies(text: String, url: String, cookies: Map<String, String>) {
-        for (k in SESSION_KEYS) {
+        for (k in REPLAY_KEYS) {
             val v = cookies[k]?.takeIf { it.isNotBlank() }
             if (v != null) {
                 sessionCookies[k] = v
-                continue
             }
         }
-        for (k in SESSION_KEYS) {
+        for (k in REPLAY_KEYS) {
+            if (!sessionCookies[k].isNullOrBlank()) continue
             val m = Regex("""(?:^|,\s*)$k=([^;]+)""").find(text) ?: continue
             sessionCookies[k] = m.groupValues[1].trim()
         }
         if (url.contains("/api/links") && SESSION_KEYS.any { sessionCookies[it].isNullOrBlank() }) {
             Log.w(TAG, "search: session incomplete after priming")
         }
+        val toStore = REPLAY_KEYS.mapNotNull { k ->
+            sessionCookies[k]?.takeIf { it.isNotBlank() }?.let { k to it }
+        }.toMap()
+        if (toStore.isNotEmpty()) MkvbaseSettings.saveCookiesFromResponse(toStore)
     }
 
     private fun isChallengeBody(text: String): Boolean {

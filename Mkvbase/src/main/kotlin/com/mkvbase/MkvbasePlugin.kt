@@ -18,7 +18,9 @@ import org.json.JSONObject
 @CloudstreamPlugin
 class Mkvbase : Plugin() {
     override fun load(context: Context) {
+        MkvbaseSettings.init(context)
         registerMainAPI(MkvbaseProvider())
+        openSettings = { ctx -> MkvbaseSettings.openSettings(ctx) }
     }
 }
 
