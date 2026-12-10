@@ -12,7 +12,7 @@ plugins {
 cloudstream {
     language = "hi"
     authors = listOf("Indflix")
-    description = "Fast and Multi-Language Provider"
+    description = "Disabled. This plugin was made before Indstream, which now covers all of its sources. Please use Indstream instead."
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "AnimeMovie", "Cartoon")
     requiresResources = false
