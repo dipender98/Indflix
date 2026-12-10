@@ -160,21 +160,37 @@ internal class VaultClient(
             captureCookies(responseCookieText(direct), url, direct.cookies)
             return ApiResponse(direct.text, direct.code)
         }
+
+        val killer = cfKiller ?: CloudflareKiller().also { cfKiller = it }
+        // Solve on the home page so the WebView gets a normal HTML challenge page.
+        val solveUrl = if (url == base || url == "$base/") url else "$base/"
+        val solveHeaders = commonHeaders +
+            (cookieHeader()?.let { mapOf("Cookie" to it) } ?: emptyMap())
         val solved = runCatching {
-            val killer = cfKiller ?: CloudflareKiller().also { cfKiller = it }
-            app.get(url, timeout = 35, headers = headers, interceptor = killer)
+            app.get(solveUrl, timeout = 35, headers = solveHeaders, interceptor = killer)
         }.getOrNull()
-        if (solved == null || isChallengeBody(solved.text)) {
+        if (solved != null) {
+            captureCookies(responseCookieText(solved), solved.url, solved.cookies)
+            captureSolverCookies()
+        } else {
             cfKiller = null
-            if (direct != null && !isChallengeBody(direct.text)) {
-                captureCookies(responseCookieText(direct), url, direct.cookies)
-                return ApiResponse(direct.text, direct.code)
-            }
-            return null
         }
-        captureCookies(responseCookieText(solved), url, solved.cookies)
-        captureSolverCookies()
-        return ApiResponse(solved.text, solved.code)
+
+        val retryHeaders = commonHeaders + extraHeaders +
+            (cookieHeader()?.let { mapOf("Cookie" to it) } ?: emptyMap())
+        val target = if (solveUrl == url) solved else runCatching {
+            app.get(url, timeout = 14, headers = retryHeaders)
+        }.getOrNull()
+        if (target != null && target.code in 200..299 && !isChallengeBody(target.text)) {
+            captureCookies(responseCookieText(target), url, target.cookies)
+            return ApiResponse(target.text, target.code)
+        }
+
+        if (direct != null && !isChallengeBody(direct.text)) {
+            captureCookies(responseCookieText(direct), url, direct.cookies)
+            return ApiResponse(direct.text, direct.code)
+        }
+        return null
     }
 
     private fun responseCookieText(res: com.lagradost.nicehttp.NiceResponse): String =
