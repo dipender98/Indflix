@@ -2,7 +2,7 @@
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/IndStream.cs3",
         "status": 1,
-        "version": 135,
+        "version": 136,
         "name": "IndStream",
         "internalName": "IndStream",
         "authors": [
@@ -19,36 +19,33 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-dd86e60736623d303624f10efa62489c3308ea62b07a4c9a4bd2a6150463bc6b"
+        "fileHash": "sha256-5373c8fb899a92205900533a8a6f6e7b8b3a2998a11a8552287c6546d1a94b15"
     },
     {
-        "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Multimovies.cs3",
+        "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Mkvbase.cs3",
         "status": 1,
-        "version": 52,
-        "name": "Multimovies",
-        "internalName": "Multimovies",
+        "version": 1,
+        "name": "Mkvbase",
+        "internalName": "Mkvbase",
         "authors": [
             "Indflix"
         ],
-        "description": "Fast and Multi-Language Provider",
-        "fileSize": 138155,
+        "description": "CloudStream provider that searches a curated release link vault with TMDB metadata and multi-language audio labels.",
+        "fileSize": 41927,
         "repositoryUrl": "https://github.com/dipender98/Indflix",
         "language": "hi",
         "tvTypes": [
             "Movie",
-            "TvSeries",
-            "Anime",
-            "AnimeMovie",
-            "Cartoon"
+            "TvSeries"
         ],
-        "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Multimovies/icon.png",
+        "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Mkvbase/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-e0b4a16d4960c4d5b522167bdb0fb537664be1aab55feb8f6e72b5d574a8f4cb"
+        "fileHash": "sha256-d1632d5bc4460418d8c692b4109d06f2ed9221def7fbb0e643e96294334b02d0"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Vegamovies.cs3",
         "status": 1,
-        "version": 13,
+        "version": 14,
         "name": "Vegamovies",
         "internalName": "Vegamovies",
         "authors": [
@@ -64,6 +61,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-3e89cd3eb376ba2d8ee6b4a8f881674e4ea9906cad0c1cf27b9109462f83a827"
+        "fileHash": "sha256-8506783e5f1a925a4933ace28e988f293e0e78a53bf67cc6a7237cf22dc5e2c5"
     }
 ]
