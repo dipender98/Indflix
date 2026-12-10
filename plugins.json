@@ -19,19 +19,19 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-76666f8fa54b5a6a405f89dd8f79694c31c673ceb06ed0c1f2767d7340b2e865"
+        "fileHash": "sha256-31c4d4ef57ea264d683ea3522ab53ef05c6f2e616469ee4fd0142ecd35a1edbb"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Mkvbase.cs3",
         "status": 1,
-        "version": 6,
+        "version": 8,
         "name": "Mkvbase",
         "internalName": "Mkvbase",
         "authors": [
             "Indflix"
         ],
         "description": "CloudStream provider that searches a curated release link vault with TMDB metadata and multi-language audio labels.",
-        "fileSize": 51705,
+        "fileSize": 52503,
         "repositoryUrl": "https://github.com/dipender98/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -40,7 +40,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Mkvbase/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-bee312096c3af5060eef5cafbced8be24a2207aa5e5111a584d2f76c22fb93d5"
+        "fileHash": "sha256-f1734aadc2ab5c32899fb48e7b5d4849c203472f2a97553bf1db9488a74c1d64"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Vegamovies.cs3",
@@ -52,7 +52,7 @@
             "Indflix"
         ],
         "description": "CloudStream provider that scrapes Vegamovies (Hollywood + Bollywood) with TMDB metadata and live-fill download servers.",
-        "fileSize": 51735,
+        "fileSize": 51724,
         "repositoryUrl": "https://github.com/dipender98/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -61,6 +61,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-48886246dc0a26dc426857e4ae703eddc4e224765cda73a9b386ebfa93f16266"
+        "fileHash": "sha256-af7bd88394b083f4f988c19ae8470355e082c216ec41fe670a47014512f65619"
     }
 ]
