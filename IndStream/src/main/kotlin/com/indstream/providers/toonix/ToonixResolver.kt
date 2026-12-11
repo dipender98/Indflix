@@ -110,7 +110,7 @@ object ToonixResolver : ProviderResolver {
                     "Referer" to REFERER,
                     "Origin" to REFERER.trimEnd('/'),
                 ),
-                requiresBridge = hls,
+                requiresBridge = true,
             )
         }
 

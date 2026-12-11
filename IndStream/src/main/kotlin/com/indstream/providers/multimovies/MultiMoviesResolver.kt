@@ -293,6 +293,7 @@ object MultiMoviesResolver : ProviderResolver {
         val out = LinkedHashSet<String>()
         fun add(value: String?) {
             val u = value?.trim().orEmpty()
+            if (u.contains("{")) return
             if (u.startsWith("http") && (u.contains(".m3u8", true) || u.contains(".mp4", true))) out.add(u)
         }
         fun walk(value: Any?) {

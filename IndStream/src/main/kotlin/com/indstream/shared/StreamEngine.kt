@@ -325,22 +325,18 @@ object StreamEngine {
                 val languages = r.audioLanguages.ifEmpty {
                     master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
                 }
-                val variants = if (languages.size > 1) {
-                    languages.map { lang ->
-                        lang to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url, lang) } ?: raw.url)
-                    }
-                } else {
-                    listOf("" to raw.url)
+                val audioTag = when {
+                    languages.size == 1 -> languages.first()
+                    languages.size > 1 -> languages.joinToString(", ")
+                    else -> r.tagLabel
                 }
-                val playUrls = HashSet<String>()
-                variants.forEach { (lang, playUrl) ->
-                    if (!playUrls.add(playUrl)) return@forEach
-                    val audioTag = lang.ifBlank { r.tagLabel }
+                run emitOne@ {
+                    val playUrl = raw.url
                     val qualityKey = quality.takeIf { it > 0 }?.let { "${raw.serverName}|$it|$audioTag" }
                     if (qualityKey != null &&
                         (!emittedQualityKeys.add(qualityKey) || !guard.qualities.add(qualityKey))
-                    ) return@forEach
-                    if (!emitted.add(playUrl) || !guard.urls.add(playUrl)) return@forEach
+                    ) return@emitOne
+                    if (!emitted.add(playUrl) || !guard.urls.add(playUrl)) return@emitOne
                     val label = LinkNaming.displayName(
                         serverName = raw.serverName,
                         audioLabel = audioTag,

@@ -6,6 +6,9 @@ import com.indstream.catalog.TmdbService
 import com.indstream.shared.CleanMissException
 import com.indstream.shared.RawStream
 import com.indstream.util.AbyssProxy
+import com.indstream.util.FileHostKit
+import com.indstream.util.HttpKit
+import com.indstream.util.ManifestKit
 import com.indstream.util.AnimeKit
 import com.indstream.util.LinkNaming
 import com.indstream.util.catching
@@ -60,6 +63,8 @@ object AnimeDekhoResolver : ProviderResolver {
     private val CARD_TITLE = Regex("""<div class="dgt-card__title">([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
     private val CARD_META = Regex("""<div class="dgt-card__meta">([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
     private val NONCE = Regex(""""nonce":"([^"]+)"""")
+    private const val SOURCE_BUDGET_MS = 6_000L
+    private val MEDIA_URL = Regex("""https?://[^"'\\\s]+?\.(?:m3u8|mp4)(?:\?[^"'\\\s]*)?""", RegexOption.IGNORE_CASE)
     private val IFRAME = Regex("""<iframe[^>]+src="([^"]+)"""", RegexOption.IGNORE_CASE)
     private val SHORTLINK = Regex("""name="shortlink"\s+value="([^"]+)"""", RegexOption.IGNORE_CASE)
     private val PLAYER_URL = Regex(
@@ -121,12 +126,16 @@ object AnimeDekhoResolver : ProviderResolver {
         val sources = parseSources(payload)
         if (sources.isEmpty()) throw CleanMissException("no embed sources on '${card.title}'")
 
-        val resolved = coroutineScope {
+        val collected = java.util.Collections.synchronizedList(mutableListOf<List<Resolved>>())
+        coroutineScope {
             val gate = Semaphore(4)
-            sources.map { source ->
-                async { gate.withPermit { resolveSource(source) } }
-            }.awaitAll().flatten()
+            val jobs = sources.map { source ->
+                async { collected.add(gate.withPermit { resolveSource(ctx, source) }) }
+            }
+            withTimeoutOrNull(SOURCE_BUDGET_MS) { jobs.forEach { it.join() } }
+            jobs.forEach { it.cancel() }
         }
+        val resolved = synchronized(collected) { collected.flatten() }
         val media = if (movie) title else "$title S${ctx.season}E${ctx.episode}"
         val out = resolved.distinctBy { it.url }.mapNotNull { stream ->
             if (stream.height in 1 until Config.MIN_HEIGHT) return@mapNotNull null
@@ -237,27 +246,68 @@ object AnimeDekhoResolver : ProviderResolver {
         return out.distinctBy { it.embed }
     }
 
-    private suspend fun resolveSource(source: Source): List<Resolved> {
-        val target = when {
-            source.embed.contains("/aaa/myth/play2.php") -> decodePlay2(source.embed) ?: return emptyList()
-            source.embed.contains("/player.php") || source.embed.contains("/embed/") -> {
-                val html = fetchText(source.embed, "$BASE/", timeoutSec = 12) ?: return emptyList()
-                val iframe = IFRAME.find(html)?.groupValues?.get(1)?.let(::unescapeHtml)
-                iframe ?: PLAYER_URL.find(html)?.value?.let(::absoluteUrl) ?: return emptyList()
-            }
-            else -> source.embed
+    internal suspend fun targetOf(source: Source): String? = when {
+        source.embed.contains("/aaa/myth/play2.php") -> decodePlay2(source.embed)
+        source.embed.contains("/player.php") || source.embed.contains("/embed/") -> {
+            val html = fetchText(source.embed, "$BASE/", timeoutSec = 12) ?: return null
+            val iframe = IFRAME.find(html)?.groupValues?.get(1)?.let(::unescapeHtml)
+            iframe ?: PLAYER_URL.find(html)?.value?.let(::absoluteUrl)
         }
+        else -> source.embed
+    }
+
+    private suspend fun resolveSource(ctx: ResolveContext, source: Source): List<Resolved> {
+        val target = targetOf(source) ?: return emptyList()
         RAVOK_VIDEO.find(target)?.let { match ->
             return ravokStreams(match.groupValues[1], source.server)
                 .map { it.copy(audio = it.audio.ifBlank { source.audio }) }
         }
-        if (!ABYSS_HOST.containsMatchIn(target)) return emptyList()
-        return AbyssProxy.resolveAll(target).map {
+        if (ABYSS_HOST.containsMatchIn(target)) {
+            return AbyssProxy.resolveAll(target).map {
+                Resolved(
+                    url = it.url,
+                    height = it.height,
+                    m3u8 = false,
+                    audio = it.audioLabel.ifBlank { source.audio },
+                    server = source.server,
+                )
+            }
+        }
+        return pageStreams(target, source)
+    }
+
+    private suspend fun pageStreams(pageUrl: String, source: Source): List<Resolved> {
+        val html = fetchText(pageUrl, "$BASE/", timeoutSec = 10) ?: return emptyList()
+        val found = LinkedHashSet<String>()
+        fun scan(text: String) {
+            MEDIA_URL.findAll(text).map { it.value.replace("\\/", "/") }.forEach { found += it }
+        }
+        scan(html)
+        FileHostKit.unpack(html)?.let(::scan)
+        if (found.isEmpty()) {
+            val inner = IFRAME.find(html)?.groupValues?.get(1)?.let(::unescapeHtml)?.let(::absoluteUrl)
+            if (inner != null && inner != pageUrl) {
+                fetchText(inner, pageUrl, timeoutSec = 10)?.let { next ->
+                    scan(next)
+                    FileHostKit.unpack(next)?.let(::scan)
+                }
+            }
+        }
+        val origin = runCatching { java.net.URI(pageUrl) }.getOrNull()
+            ?.let { "${it.scheme}://${it.host}" }.orEmpty()
+        val headers = buildMap {
+            put("User-Agent", HttpKit.userAgent)
+            put("Referer", pageUrl)
+            if (origin.isNotBlank()) put("Origin", origin)
+        }
+        return found.map {
             Resolved(
-                url = it.url,
-                height = it.height,
-                m3u8 = false,
-                audio = it.audioLabel.ifBlank { source.audio },
+                url = it,
+                height = ManifestKit.resolutionFromUrl(it),
+                m3u8 = it.contains(".m3u8", true),
+                audio = source.audio,
+                referer = pageUrl,
+                headers = headers,
                 server = source.server,
             )
         }
@@ -310,7 +360,7 @@ object AnimeDekhoResolver : ProviderResolver {
         val payload = JSONObject().put("post_id", postId).put("episode_id", episodeId).toString()
         var cookie = cachedGateCookie()
         repeat(3) {
-            val response = withTimeoutOrNull(20_000L) {
+            val response = withTimeoutOrNull(10_000L) {
                 catching {
                     app.post(
                         "${REST}watch",

@@ -53,7 +53,9 @@ internal object FileHostKit {
         }
     }
 
-    fun unpack(html: String): String? {
+    fun unpack(html: String): String? = runCatching { unpackPacked(html) }.getOrNull()
+
+    private fun unpackPacked(html: String): String? {
         val start = html.indexOf("eval(function(p,a,c,k,e,d)")
         if (start < 0) return null
         val match = Regex("""\}\('([\s\S]*?)',(\d+),(\d+),'([\s\S]*?)'\.split\('\|'\)""")
@@ -62,12 +64,13 @@ internal object FileHostKit {
         val radix = match.groupValues[2].toIntOrNull() ?: return null
         val count = match.groupValues[3].toIntOrNull() ?: return null
         val words = match.groupValues[4].split('|')
+        if (radix < 2) return null
         fun keyOf(n: Int): String {
             var value = n
             var key = ""
             do {
                 val digit = value % radix
-                key = (if (digit > 35) (digit + 29).toChar().toString() else digit.toString(radix)) + key
+                key = (if (digit > 35) (digit + 29).toChar() else Character.forDigit(digit, 36)) + key
                 value /= radix
             } while (value > 0)
             return key
