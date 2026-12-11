@@ -9,6 +9,7 @@ import com.indstream.shared.RawStream
 import com.indstream.catalog.ServerFarm
 import com.indstream.catalog.ServerIdType
 import com.indstream.catalog.ServerSpec
+import com.indstream.catalog.TitleMatch
 import com.indstream.util.FileHostKit
 import com.indstream.util.GatewayKit
 import com.indstream.util.HostMedia
@@ -47,30 +48,38 @@ object MultiMoviesResolver : ProviderResolver {
         fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
         val bases = (listOfNotNull(Domains.base("multimovies")) +
             listOf("https://m1.multimovies.courses", "https://multimovies.wtf")).distinct()
+        val queries = searchQueries(title)
         var base = ""
-        var hits = emptyList<Pair<String, String>>()
+        var posts = emptyList<String>()
         for (candidate in bases) {
-            val apiJson = withTimeoutOrNull(12_000L) {
-                catching {
-                    app.get("$candidate/api/search?q=${enc(title)}&limit=20", timeout = 12, headers = okHeaders(candidate)).text
-                }.getOrNull()
+            val apiHits = LinkedHashMap<String, String>()
+            for (query in queries) {
+                val apiJson = withTimeoutOrNull(12_000L) {
+                    catching {
+                        app.get("$candidate/api/search?q=${enc(query)}&limit=20", timeout = 12, headers = okHeaders(candidate)).text
+                    }.getOrNull()
+                }
+                apiJson?.takeIf { !htmlLooksLikeChallenge(it) }
+                    ?.let { multimoviesApiHits(it, candidate, type) }
+                    ?.forEach { apiHits.putIfAbsent(it.first, it.second) }
             }
-            val apiHits = apiJson?.takeIf { !htmlLooksLikeChallenge(it) }
-                ?.let { multimoviesApiHits(it, candidate, type) }.orEmpty()
-            if (apiHits.isNotEmpty()) { base = candidate; hits = apiHits; break }
-            val html = withTimeoutOrNull(12_000L) {
-                catching {
-                    app.get("$candidate/search?q=${enc(title)}", timeout = 12, headers = okHeaders(candidate)).text
-                }.getOrNull()
+            posts = rankPosts(apiHits.toList(), title, year)
+            if (posts.isNotEmpty()) { base = candidate; break }
+            val htmlHits = LinkedHashMap<String, String>()
+            for (query in queries) {
+                val html = withTimeoutOrNull(12_000L) {
+                    catching {
+                        app.get("$candidate/search?q=${enc(query)}", timeout = 12, headers = okHeaders(candidate)).text
+                    }.getOrNull()
+                }
+                if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
+                (GatewayKit.titleHits(html, candidate) + GatewayKit.ariaHits(html, candidate) + GatewayKit.posterHits(html, candidate))
+                    .forEach { htmlHits.putIfAbsent(it.first, it.second) }
             }
-            if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
-            val found = (GatewayKit.titleHits(html, candidate) + GatewayKit.ariaHits(html, candidate) + GatewayKit.posterHits(html, candidate))
-                .distinctBy { it.first }
-            if (found.isNotEmpty()) { base = candidate; hits = found; break }
+            posts = rankPosts(htmlHits.toList(), title, year)
+            if (posts.isNotEmpty()) { base = candidate; break }
             if (base.isBlank()) base = candidate
         }
-        if (base.isBlank() || hits.isEmpty()) throw CleanMissException("no search hits")
-        val posts = GatewayKit.rankedPosts(hits, title, year)
         if (posts.isEmpty()) throw CleanMissException("no title match")
         for (postUrl in posts.take(2)) {
             val post = fetchText(postUrl, base) ?: continue
@@ -145,7 +154,7 @@ object MultiMoviesResolver : ProviderResolver {
                     }
                 }.awaitAll().flatten()
             }
-            val out = resolved.map {
+            val out = resolved.filter { it.url.startsWith("http") && !PLACEHOLDER_URL.containsMatchIn(it.url) }.map {
                 val normalized = if (it.serverName != spec.name) it.copy(mediaLabel = title)
                 else it.copy(serverId = spec.id, serverName = spec.name, mediaLabel = title)
                 if (normalized.verified) normalized else normalized.copy(verifyHlsContent = true)
@@ -153,6 +162,38 @@ object MultiMoviesResolver : ProviderResolver {
             if (out.isNotEmpty()) return out.take(GatewayKit.MAX_FILE_LINKS)
         }
         throw CleanMissException("no embeds")
+    }
+
+    internal fun searchQueries(title: String): List<String> {
+        val beforeDash = title.substringBefore(" - ").trim()
+        val beforeColon = title.substringBefore(":").trim()
+        val main = beforeColon.substringBefore(" - ").substringBefore("(").trim()
+        val words = main.split(Regex("""\s+""")).filter { it.length > 1 }
+        return buildList {
+            add(title.trim())
+            add(beforeDash)
+            add(beforeColon)
+            if (main.length >= 3) add(main)
+            if (words.size > 2) add(words.take(2).joinToString(" "))
+            if (words.size > 1) add(words.first())
+        }.filter { it.isNotBlank() }.distinct()
+    }
+
+    internal fun rankPosts(hits: List<Pair<String, String>>, title: String, year: String?): List<String> {
+        val wantedYear = year?.toIntOrNull()
+        val trailingYear = Regex("""\s*[\(\[]?(?:19|20)\d{2}[\)\]]?\s*$""")
+        return hits.map { (url, label) ->
+            val bare = label.replace(trailingYear, "").trim()
+            val distance = maxOf(
+                TitleMatch.titleDistance(title, bare),
+                TitleMatch.titleDistance(bare, title),
+            )
+            val yearScore = if (wantedYear != null && TitleMatch.parseYear(label) == wantedYear) 1 else 0
+            Triple(url, distance, yearScore)
+        }.filter { it.second >= 0.7 }
+            .sortedWith(compareByDescending<Triple<String, Double, Int>> { it.third }.thenByDescending { it.second })
+            .map { it.first }
+            .take(4)
     }
 
     internal fun multimoviesEmbeds(html: String, base: String): List<String> {
@@ -411,6 +452,7 @@ object MultiMoviesResolver : ProviderResolver {
         return null
     }
 
+    private val PLACEHOLDER_URL = Regex("""\{\w+\}|api_key=\.\.\.$""")
     private val MULTIMOVIES_EMBED_RE =
         Regex("""(?i)(vidrift|vidbolt|vidout|modiplay|iqsmartgames|2embed|vidsrc|streamtape|filemoon|mixdrop|upcloud|streamwish|dood|moviesnexus)""")
 }
