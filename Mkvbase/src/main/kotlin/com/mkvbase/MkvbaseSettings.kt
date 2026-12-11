@@ -11,18 +11,22 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
+import android.os.Message
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -38,6 +42,8 @@ object MkvbaseSettings {
     private const val PREFS = "mkvbase_settings"
     private const val COOKIES = "cookies"
     private const val USER_AGENT = "user_agent"
+
+    private val STALE_CHALLENGE_COOKIES = setOf("cf_clearance", "__cf_bm", "__cfruid", "_cfuvid")
 
     @Volatile
     private var appContext: Context? = null
@@ -320,15 +326,25 @@ object MkvbaseSettings {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setBackgroundColor(Color.WHITE)
-            // Software rendering avoids blank surfaces on some devices.
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            isFocusable = true
+            isFocusableInTouchMode = true
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             settings.allowContentAccess = true
             settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(true)
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
+            // Keep the WebView's own user agent; overriding it makes the page's browser check fail.
+        }
+
+        val webContainer = FrameLayout(context).apply {
+            setPadding(dp(12), dp(8), dp(12), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+            )
+            addView(webView)
         }
 
         val cookieManager = CookieManager.getInstance()
@@ -336,8 +352,11 @@ object MkvbaseSettings {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             cookieManager.setAcceptThirdPartyCookies(webView, true)
         }
+        // Old challenge cookies stall a fresh check; seed only the session cookies.
         for ((name, value) in parseCookieHeader(cookies())) {
-            if (value.isNotBlank()) cookieManager.setCookie(MkvbaseProvider.SEED, "$name=$value")
+            if (value.isBlank()) continue
+            if (name.startsWith("cf_chl_") || name in STALE_CHALLENGE_COOKIES) continue
+            cookieManager.setCookie(MkvbaseProvider.SEED, "$name=$value")
         }
         cookieManager.flush()
 
@@ -356,6 +375,48 @@ object MkvbaseSettings {
                     }
                 }
             }
+
+            override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
+                Log.d("Vault", "settings: console ${message?.message()} @${message?.lineNumber()}")
+                return true
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val popup = WebView(context).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    setBackgroundColor(Color.WHITE)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    view?.settings?.userAgentString?.let { settings.userAgentString = it }
+                    cookieManager.setAcceptThirdPartyCookies(this, true)
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView?, r: WebResourceRequest?): Boolean = false
+                    }
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onCloseWindow(window: WebView?) {
+                            if (window != null) {
+                                runCatching { webContainer.removeView(window) }
+                                runCatching { window.destroy() }
+                            }
+                        }
+                    }
+                }
+                webContainer.addView(popup)
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                return true
+            }
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -371,6 +432,10 @@ object MkvbaseSettings {
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                progress.visibility = View.INVISIBLE
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 loadRetried = false
                 progress.visibility = View.INVISIBLE
@@ -379,15 +444,8 @@ object MkvbaseSettings {
                 }
             }
 
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val target = request?.url?.toString().orEmpty()
-                return if (target.startsWith("http")) {
-                    view?.loadUrl(target)
-                    true
-                } else {
-                    false
-                }
-            }
+            // Let the WebView navigate so form posts and redirects keep their method and body.
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame != true) return
@@ -409,13 +467,6 @@ object MkvbaseSettings {
             }
         }
 
-        val webContainer = FrameLayout(context).apply {
-            setPadding(dp(12), dp(8), dp(12), 0)
-            addView(webView)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
-            )
-        }
         page.addView(webContainer)
         page.addView(statusText)
 
@@ -448,7 +499,8 @@ object MkvbaseSettings {
             }
         }
 
-        val dialog = Dialog(context, android.R.style.Theme_Material_NoActionBar)
+        val dialog = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(
             sheet,
             ViewGroup.LayoutParams(
@@ -464,9 +516,16 @@ object MkvbaseSettings {
         }
 
         dialog.setOnDismissListener {
-            runCatching { webView.stopLoading() }
-            runCatching { (webView.parent as? ViewGroup)?.removeView(webView) }
-            runCatching { webView.destroy() }
+            runCatching {
+                for (i in webContainer.childCount - 1 downTo 0) {
+                    val child = webContainer.getChildAt(i)
+                    webContainer.removeViewAt(i)
+                    (child as? WebView)?.let {
+                        it.stopLoading()
+                        it.destroy()
+                    }
+                }
+            }
         }
 
         fun verifyNow() {
@@ -514,20 +573,22 @@ object MkvbaseSettings {
             runCatching {
                 cookieManager.removeAllCookies(null)
                 cookieManager.flush()
+                WebStorage.getInstance().deleteAllData()
             }
             paintState(false)
             statusText.text = "Cleared. Reloading the site..."
             loadSite()
         }
 
-        dialog.window?.setBackgroundDrawable(ColorDrawable(SURFACE))
-        dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        dialog.window?.setDimAmount(0f)
-        dialog.window?.setWindowAnimations(0)
-        dialog.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(SURFACE))
+            clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            setDimAmount(0f)
+            setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
         dialog.show()
 
         webView.post {
