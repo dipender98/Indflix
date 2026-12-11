@@ -13,3 +13,6 @@ MANDATORY: Before making ANY code changes or writing ANY code, read `.roomodes` 
 - `AbyssProxy` serves a chunked remote mp4: always stream byte ranges progressively and keep `Content-Length` exact. Whole-chunk prefetch causes ~1 s seek latency and truncated bodies.
 - Bridge URLs are `127.0.0.1`; never render them as a host label (`LinkNaming.hostLabel` returns "" for loopback).
 - Provider resolution is time-boxed: return partial results instead of awaiting every embed (MultiMovies budget = 7 s).
+- `FileHostKit.unpack` must never throw: packers use radix up to 62 and one exception aborts a whole provider run.
+- AnimeDekho fan-out is capped at 6 s; return the sources that finished instead of waiting on dead mirrors.
+- Emit one link per stream and let the player expose audio tracks; never split a master into per-language loopback URLs.
