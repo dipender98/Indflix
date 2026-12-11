@@ -5,6 +5,7 @@ import com.indstream.Config
 import com.lagradost.cloudstream3.app
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -32,7 +33,7 @@ import com.indstream.util.PlaybackHeaders
 object AbyssProxy {
     private const val HOST = "127.0.0.1"
     private const val CHUNK = 0x200000L
-    private const val CACHE_PARTS = 6
+    private const val PIPE_BUFFER = 64 * 1024
     private const val CDN_SUFFIX = "sssrr.org"
     private const val MAX_ENTRIES = 128
     private const val MAX_RESOLVED = 64
@@ -72,10 +73,6 @@ object AbyssProxy {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Stream>>?): Boolean =
             size > MAX_RESOLVED
     }
-    private val cache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean =
-            size > CACHE_PARTS
-    }
     private val cacheLock = Any()
     private val serverLock = Any()
 
@@ -90,6 +87,14 @@ object AbyssProxy {
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
+            .build()
+    }
+
+    /** No call timeout: a single player range can legitimately stream for minutes. */
+    private val streamClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -272,31 +277,6 @@ object AbyssProxy {
         return false
     }
 
-    private fun fetchChunk(source: Source, index: Long): ByteArray? {
-        val cacheKey = "${source.key}:$index"
-        synchronized(cacheLock) { cache[cacheKey] }?.let { return it }
-        val chunk = chunkSize(source.size)
-        val expected = minOf(chunk, (source.size - index * chunk).coerceAtLeast(0L)).toInt()
-        if (expected <= 0) return null
-        val url = chunkUrl(source, index)
-        repeat(2) {
-            val data = runCatching {
-                val request = Request.Builder().url(url).apply {
-                    mediaHeaders(source).forEach { (key, value) -> header(key, value) }
-                    header("Accept-Encoding", "identity")
-                }.build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) null else response.body.bytes()
-                }
-            }.getOrNull()
-            if (data != null && data.size >= expected) {
-                synchronized(cacheLock) { cache[cacheKey] = data }
-                return data
-            }
-        }
-        return null
-    }
-
     private fun register(source: Source): String? {
         val bound = ensureServer() ?: return null
         val id = java.util.UUID.randomUUID().toString().replace("-", "")
@@ -391,19 +371,74 @@ object AbyssProxy {
         out.flush()
         if (method == "HEAD") return
 
-        val chunk = chunkSize(size)
+        streamRange(source, start, end, out)
+    }
+
+    /**
+     * Streams the requested byte window straight from the CDN in chunk-aligned ranges, so the
+     * player gets its first bytes as they arrive instead of after a whole 2 MB chunk download.
+     */
+    private fun streamRange(source: Source, start: Long, end: Long, out: OutputStream) {
+        for (window in windows(start, end, chunkSize(source.size))) {
+            if (!pipe(source, window.index, window.offset, window.count, out)) return
+        }
+    }
+
+    internal data class Window(val index: Long, val offset: Long, val count: Long)
+
+    /** Splits a byte window into the CDN's fixed-size chunk ranges, byte exact. */
+    internal fun windows(start: Long, end: Long, chunk: Long): List<Window> {
+        if (chunk <= 0 || start > end) return emptyList()
+        val out = ArrayList<Window>()
         var position = start
         while (position <= end) {
             val index = position / chunk
-            val data = fetchChunk(source, index) ?: break
-            val offset = (position - index * chunk).toInt()
-            if (offset >= data.size) break
-            val count = minOf((data.size - offset).toLong(), end - position + 1).toInt()
-            if (count <= 0) break
-            out.write(data, offset, count)
+            val offset = position - index * chunk
+            val count = minOf(chunk - offset, end - position + 1)
+            out += Window(index, offset, count)
             position += count
         }
-        out.flush()
+        return out
+    }
+
+    private fun pipe(source: Source, index: Long, offset: Long, count: Long, out: OutputStream): Boolean =
+        runCatching {
+            val request = Request.Builder().url(chunkUrl(source, index)).apply {
+                mediaHeaders(source).forEach { (key, value) -> header(key, value) }
+                header("Accept-Encoding", "identity")
+                header("Range", "bytes=$offset-${offset + count - 1}")
+            }.build()
+            streamClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                response.body.byteStream().use { input ->
+                    if (response.code == 200 && offset > 0 && !skipFully(input, offset)) return@use false
+                    val buffer = ByteArray(PIPE_BUFFER)
+                    var sent = 0L
+                    while (sent < count) {
+                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), count - sent).toInt())
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                        out.flush()
+                        sent += read
+                    }
+                    sent == count
+                }
+            }
+        }.getOrDefault(false)
+
+    /** A CDN that ignores Range answers 200 with the whole chunk; drop the bytes we already have. */
+    private fun skipFully(input: java.io.InputStream, count: Long): Boolean {
+        var left = count
+        while (left > 0) {
+            val skipped = input.skip(left)
+            if (skipped > 0) {
+                left -= skipped
+                continue
+            }
+            if (input.read() < 0) return false
+            left--
+        }
+        return true
     }
 
     private fun writeEmpty(socket: Socket, status: String) {

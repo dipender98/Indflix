@@ -307,7 +307,7 @@ internal object AnimeKit {
     internal suspend fun resolvePlayerApi(origin: String, playerId: String, referer: String): String? = try {
         val body = app.post(
             "$origin/player/index.php?data=$playerId&do=getVideo",
-            timeout = 15,
+            timeout = 20,
             headers = mapOf(
                 "User-Agent" to HttpKit.userAgent,
                 "X-Requested-With" to "XMLHttpRequest",

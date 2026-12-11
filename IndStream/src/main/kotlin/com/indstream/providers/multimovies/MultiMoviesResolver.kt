@@ -52,27 +52,28 @@ object MultiMoviesResolver : ProviderResolver {
         var base = ""
         var posts = emptyList<String>()
         for (candidate in bases) {
-            val apiHits = LinkedHashMap<String, String>()
-            for (query in queries) {
-                val apiJson = withTimeoutOrNull(12_000L) {
+            val apiTexts = fetchAll(queries) { query ->
+                withTimeoutOrNull(12_000L) {
                     catching {
                         app.get("$candidate/api/search?q=${enc(query)}&limit=20", timeout = 12, headers = okHeaders(candidate)).text
                     }.getOrNull()
-                }
-                apiJson?.takeIf { !htmlLooksLikeChallenge(it) }
-                    ?.let { multimoviesApiHits(it, candidate, type) }
-                    ?.forEach { apiHits.putIfAbsent(it.first, it.second) }
+                }?.takeIf { !htmlLooksLikeChallenge(it) }
+            }
+            val apiHits = LinkedHashMap<String, String>()
+            apiTexts.forEach { text ->
+                multimoviesApiHits(text, candidate, type)?.forEach { apiHits.putIfAbsent(it.first, it.second) }
             }
             posts = rankPosts(apiHits.toList(), title, year)
             if (posts.isNotEmpty()) { base = candidate; break }
-            val htmlHits = LinkedHashMap<String, String>()
-            for (query in queries) {
-                val html = withTimeoutOrNull(12_000L) {
+            val htmlTexts = fetchAll(queries) { query ->
+                withTimeoutOrNull(12_000L) {
                     catching {
                         app.get("$candidate/search?q=${enc(query)}", timeout = 12, headers = okHeaders(candidate)).text
                     }.getOrNull()
-                }
-                if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
+                }?.takeIf { !it.isNullOrBlank() && !htmlLooksLikeChallenge(it) }
+            }
+            val htmlHits = LinkedHashMap<String, String>()
+            htmlTexts.forEach { html ->
                 (GatewayKit.titleHits(html, candidate) + GatewayKit.ariaHits(html, candidate) + GatewayKit.posterHits(html, candidate))
                     .forEach { htmlHits.putIfAbsent(it.first, it.second) }
             }
@@ -86,74 +87,7 @@ object MultiMoviesResolver : ProviderResolver {
             if (htmlLooksLikeChallenge(post)) continue
             val embeds = multimoviesEmbeds(post, postUrl).take(8)
             if (embeds.isEmpty()) continue
-            val resolved = coroutineScope {
-                embeds.map { embed ->
-                    async {
-                        val custom = when (multimoviesEmbedProvider(embed)) {
-                            "vidrift" -> runCatching {
-                                VidriftResolver.resolve(
-                                    ResolveContext(
-                                        spec.copy(recordHealth = false), tmdbId, null, type, season, episode,
-                                        ServerIdType.TMDB, tmdbId.toString(), "", "",
-                                    ),
-                                )
-                            }.getOrDefault(emptyList())
-                            "vidbolt" -> {
-                                val vidbolt = ServerFarm.allServers.firstOrNull { it.id == "vidbolt" }
-                                if (vidbolt == null) emptyList()
-                                else runCatching {
-                                    VidBoltResolver.resolve(
-                                        ResolveContext(
-                                            vidbolt.copy(id = spec.id, name = spec.name, recordHealth = false),
-                                            tmdbId, null, type, season, episode,
-                                            ServerIdType.TMDB, tmdbId.toString(), "", "",
-                                        ),
-                                    )
-                                }.getOrDefault(emptyList())
-                            }
-                            "vidout" -> runCatching {
-                                resolveVidout(spec.copy(recordHealth = false), tmdbId, type, season)
-                            }.getOrDefault(emptyList())
-                            "gdmirror" -> runCatching {
-                                GdMirrorResolver.resolve(
-                                    ResolveContext(
-                                        spec.copy(recordHealth = false), tmdbId, null, type, season, episode,
-                                        ServerIdType.TMDB, tmdbId.toString(), "", "",
-                                    ),
-                                )
-                            }.getOrDefault(emptyList())
-                            "cineverse" -> runCatching {
-                                resolveCineverse(
-                                    spec.copy(recordHealth = false), embed, title, year,
-                                    type, season, episode,
-                                )
-                            }.getOrDefault(emptyList())
-                            else -> emptyList()
-                        }
-                        if (custom.isNotEmpty()) return@async custom
-                        val embedSpec = spec.copy(
-                            id = "mm-embed",
-                            movieUrl = embed,
-                            tvUrl = embed,
-                            referer = postUrl,
-                            isJsonApi = false,
-                            timeoutSec = 15,
-                            recordHealth = false,
-                        )
-                        runCatching {
-                            withTimeoutOrNull(15_000L) {
-                                ResolveSupport.resolveOne(embedSpec, 0, null, type, season, episode, ServerIdType.TMDB)
-                            }.orEmpty()
-                        }.getOrDefault(emptyList()).map {
-                            it.copy(
-                                serverId = spec.id,
-                                serverName = "${spec.name} ${FileHostKit.prettyHost(FileHostKit.hostOf(embed))}",
-                                mediaLabel = title,
-                            )
-                        }
-                    }
-                }.awaitAll().flatten()
-            }
+            val resolved = resolveEmbeds(spec, embeds, postUrl, tmdbId, title, year, type, season, episode)
             val out = resolved.filter { it.url.startsWith("http") && !PLACEHOLDER_URL.containsMatchIn(it.url) }.map {
                 val normalized = if (it.serverName != spec.name) it.copy(mediaLabel = title)
                 else it.copy(serverId = spec.id, serverName = spec.name, mediaLabel = title)
@@ -162,6 +96,106 @@ object MultiMoviesResolver : ProviderResolver {
             if (out.isNotEmpty()) return out.take(GatewayKit.MAX_FILE_LINKS)
         }
         throw CleanMissException("no embeds")
+    }
+
+    /** Runs every search query at once: the site answers a matching query in ~1s, so waiting on
+     *  the narrowing variants one after another costs seconds for no gain. */
+    private suspend fun fetchAll(queries: List<String>, fetch: suspend (String) -> String?): List<String> =
+        coroutineScope { queries.map { query -> async { fetch(query) } }.awaitAll() }.filterNotNull()
+
+    private suspend fun resolveEmbeds(
+        spec: ServerSpec,
+        embeds: List<String>,
+        postUrl: String,
+        tmdbId: Int,
+        title: String,
+        year: String?,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> {
+        val collected = java.util.Collections.synchronizedList(mutableListOf<List<RawStream>>())
+        withTimeoutOrNull(EMBED_BUDGET_MS) {
+            embeds.map { embed ->
+                async { collected.add(resolveEmbed(spec, embed, postUrl, tmdbId, title, year, type, season, episode)) }
+            }.awaitAll()
+        }
+        return synchronized(collected) { collected.flatten() }
+    }
+
+    private suspend fun resolveEmbed(
+        spec: ServerSpec,
+        embed: String,
+        postUrl: String,
+        tmdbId: Int,
+        title: String,
+        year: String?,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<RawStream> {
+        val custom = when (multimoviesEmbedProvider(embed)) {
+            "vidrift" -> runCatching {
+                VidriftResolver.resolve(
+                    ResolveContext(
+                        spec.copy(recordHealth = false), tmdbId, null, type, season, episode,
+                        ServerIdType.TMDB, tmdbId.toString(), "", "",
+                    ),
+                )
+            }.getOrDefault(emptyList())
+            "vidbolt" -> {
+                val vidbolt = ServerFarm.allServers.firstOrNull { it.id == "vidbolt" }
+                if (vidbolt == null) emptyList()
+                else runCatching {
+                    VidBoltResolver.resolve(
+                        ResolveContext(
+                            vidbolt.copy(id = spec.id, name = spec.name, recordHealth = false),
+                            tmdbId, null, type, season, episode,
+                            ServerIdType.TMDB, tmdbId.toString(), "", "",
+                        ),
+                    )
+                }.getOrDefault(emptyList())
+            }
+            "vidout" -> runCatching {
+                resolveVidout(spec.copy(recordHealth = false), tmdbId, type, season)
+            }.getOrDefault(emptyList())
+            "gdmirror" -> runCatching {
+                GdMirrorResolver.resolve(
+                    ResolveContext(
+                        spec.copy(recordHealth = false), tmdbId, null, type, season, episode,
+                        ServerIdType.TMDB, tmdbId.toString(), "", "",
+                    ),
+                )
+            }.getOrDefault(emptyList())
+            "cineverse" -> runCatching {
+                resolveCineverse(
+                    spec.copy(recordHealth = false), embed, title, year,
+                    type, season, episode,
+                )
+            }.getOrDefault(emptyList())
+            else -> emptyList()
+        }
+        if (custom.isNotEmpty()) return custom
+        val embedSpec = spec.copy(
+            id = "mm-embed",
+            movieUrl = embed,
+            tvUrl = embed,
+            referer = postUrl,
+            isJsonApi = false,
+            timeoutSec = 15,
+            recordHealth = false,
+        )
+        return runCatching {
+            withTimeoutOrNull(15_000L) {
+                ResolveSupport.resolveOne(embedSpec, 0, null, type, season, episode, ServerIdType.TMDB)
+            }.orEmpty()
+        }.getOrDefault(emptyList()).map {
+            it.copy(
+                serverId = spec.id,
+                serverName = "${spec.name} ${FileHostKit.prettyHost(FileHostKit.hostOf(embed))}",
+                mediaLabel = title,
+            )
+        }
     }
 
     internal fun searchQueries(title: String): List<String> {
@@ -451,6 +485,9 @@ object MultiMoviesResolver : ProviderResolver {
         }
         return null
     }
+
+    /** Wall-clock budget for the embed fan-out: whatever resolved by then is returned. */
+    private const val EMBED_BUDGET_MS = 7_000L
 
     private val PLACEHOLDER_URL = Regex("""\{\w+\}|api_key=\.\.\.$""")
     private val MULTIMOVIES_EMBED_RE =

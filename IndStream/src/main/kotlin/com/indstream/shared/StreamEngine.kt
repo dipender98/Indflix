@@ -348,6 +348,7 @@ object StreamEngine {
                         mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
                         originalLang = originalLang,
                         hostLabel = LinkNaming.hostLabel(playUrl),
+                        qualityLabel = LinkNaming.qualityRange(r.qualityHeights),
                     )
                     val sourceLabel = LinkNaming.priorityName(
                         serverName = raw.serverName,
@@ -362,7 +363,8 @@ object StreamEngine {
                         LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey) ?: playUrl
                     } else playUrl
                     onLink(newExtractorLink(
-                        source = sourceLabel, name = label,
+                        source = sourceLabel,
+                        name = label,
                         url = bridged, type = linkType,
                     ) {
                         referer = PlaybackHeaders.header(linkHeaders, "Referer").orEmpty()
