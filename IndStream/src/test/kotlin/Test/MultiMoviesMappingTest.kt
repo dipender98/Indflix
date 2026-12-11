@@ -5,6 +5,7 @@ import com.indstream.shared.StreamEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class MultiMoviesMappingTest {
 
@@ -95,5 +96,41 @@ class MultiMoviesMappingTest {
             ),
             MultiMoviesResolver.cineverseDownloadPages("Inception", "2010", "movie", 0, 0),
         )
+    }
+
+    @Test
+    fun searchQueriesNarrowLongSubtitledTitles() {
+        assertEquals(
+            listOf("Kantara - A Legend: Chapter 1", "Kantara", "Kantara - A Legend"),
+            MultiMoviesResolver.searchQueries("Kantara - A Legend: Chapter 1"),
+        )
+        assertEquals(
+            listOf("Mission: Impossible - The Final Reckoning", "Mission: Impossible", "Mission"),
+            MultiMoviesResolver.searchQueries("Mission: Impossible - The Final Reckoning"),
+        )
+        assertEquals(
+            listOf("Inception"),
+            MultiMoviesResolver.searchQueries("Inception"),
+        )
+    }
+
+    @Test
+    fun rankPostsAcceptsSiteTitleForSubtitledTmdbTitle() {
+        val hits = listOf(
+            "https://m1.multimovies.bar/movie/kantara-chapter-1-106772" to "Kantara: Chapter 1 (2025)",
+            "https://m1.multimovies.bar/movie/kantara-18042" to "Kantara (2022)",
+        )
+        assertEquals(
+            "https://m1.multimovies.bar/movie/kantara-chapter-1-106772",
+            MultiMoviesResolver.rankPosts(hits, "Kantara - A Legend: Chapter 1", "2025").first(),
+        )
+    }
+
+    @Test
+    fun rankPostsDropsUnrelatedHits() {
+        val hits = listOf(
+            "https://m1.multimovies.bar/movie/other" to "Completely Different Film (2021)",
+        )
+        assertTrue(MultiMoviesResolver.rankPosts(hits, "Kantara - A Legend: Chapter 1", "2025").isEmpty())
     }
 }

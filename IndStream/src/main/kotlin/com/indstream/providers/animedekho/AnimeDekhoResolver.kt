@@ -21,12 +21,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
@@ -44,6 +46,11 @@ object AnimeDekhoResolver : ProviderResolver {
     private const val BASE = "https://animedekho.tv"
     private const val REST = "$BASE/wp-json/dgt/v1/"
     private const val UA = Config.USER_AGENT
+    private const val GATE_WAIT_MS = 5_000L
+    private const val GATE_TTL_MS = 20 * 60 * 60 * 1000L
+
+    @Volatile private var gateCookie: String? = null
+    @Volatile private var gateCookieAt = 0L
     private val JSON = "application/json".toMediaType()
 
     private val CARD = Regex(
@@ -301,8 +308,8 @@ object AnimeDekhoResolver : ProviderResolver {
         title: String,
     ): JSONObject? {
         val payload = JSONObject().put("post_id", postId).put("episode_id", episodeId).toString()
-        var cookie = ""
-        repeat(2) { attempt ->
+        var cookie = cachedGateCookie()
+        repeat(3) {
             val response = withTimeoutOrNull(20_000L) {
                 catching {
                     app.post(
@@ -319,9 +326,17 @@ object AnimeDekhoResolver : ProviderResolver {
                     )
                 }.getOrNull()
             } ?: return null
-            if (response.code in 200..299) return catching { JSONObject(response.text) }.getOrNull()
-            if (attempt == 0 && response.code == 403) {
-                cookie = unlock(page, title).orEmpty()
+            if (response.code in 200..299) {
+                val json = catching { JSONObject(response.text) }.getOrNull()
+                if (json == null || !json.optBoolean("gated")) return json
+                val gate = json.optString("gate").takeIf { it.startsWith("http") } ?: gateUrl(page, title)
+                cookie = unlock(gate).orEmpty()
+                if (cookie.isBlank()) return json
+                storeGateCookie(cookie)
+            } else if (response.code == 403) {
+                cookie = unlock(gateUrl(page, title)).orEmpty()
+                if (cookie.isBlank()) return null
+                storeGateCookie(cookie)
             } else {
                 return null
             }
@@ -329,35 +344,51 @@ object AnimeDekhoResolver : ProviderResolver {
         return null
     }
 
-    private suspend fun unlock(page: String, title: String): String? = withContext(Dispatchers.IO) {
+    private suspend fun unlock(gateUrl: String): String? = withContext(Dispatchers.IO) {
         val client = app.baseClient.newBuilder()
             .followRedirects(false)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
-        val gate = "$BASE/?dgt_gate=1&next=${URLEncoder.encode(page, "UTF-8")}&t=${URLEncoder.encode(title, "UTF-8")}"
-        val first = catching {
-            client.newCall(Request.Builder().url(gate).header("User-Agent", UA).build()).execute()
-        }.getOrNull() ?: return@withContext null
-        first.use { response ->
-            val cookie = response.headers.values("Set-Cookie")
-                .firstNotNullOfOrNull { VERIFIED_COOKIE.find(it)?.groupValues?.get(1) }
+        fun call(url: String, referer: String? = null): Response? = catching {
+            client.newCall(
+                Request.Builder().url(url).header("User-Agent", UA)
+                    .apply { if (referer != null) header("Referer", referer) }
+                    .build(),
+            ).execute()
+        }.getOrNull()
+        fun verifiedOf(reply: Response): String? = reply.headers.values("Set-Cookie")
+            .firstNotNullOfOrNull { VERIFIED_COOKIE.find(it)?.groupValues?.get(1) }
+
+        val gate = call(gateUrl) ?: return@withContext null
+        gate.use outer@ { response ->
+            verifiedOf(response)?.let { return@outer it }
             val link = SHORTLINK.find(response.body.string())
                 ?.groupValues?.get(1)?.let(::unescapeHtml)
                 ?.takeIf { it.startsWith("http") }
-                ?: return@use cookie
-            val verify = catching {
-                client.newCall(
-                    Request.Builder().url(link).header("User-Agent", UA)
-                        .apply { if (cookie != null) header("Cookie", "dgt_verified=$cookie") }
-                        .build(),
-                ).execute()
-            }.getOrNull() ?: return@use cookie
-            verify.use { reply ->
-                reply.headers.values("Set-Cookie")
-                    .firstNotNullOfOrNull { VERIFIED_COOKIE.find(it)?.groupValues?.get(1) }
-                    ?: cookie
+                ?: return@outer null
+            var waitMs = GATE_WAIT_MS
+            repeat(3) {
+                delay(waitMs)
+                val verify = call(link, gateUrl) ?: return@outer null
+                verify.use { reply ->
+                    verifiedOf(reply)?.let { return@outer it }
+                    reply.body.string()
+                }
+                waitMs *= 2
             }
+            null
         }
+    }
+
+    private fun gateUrl(page: String, title: String): String =
+        "$BASE/?dgt_gate=1&next=${URLEncoder.encode(page, "UTF-8")}&t=${URLEncoder.encode(title, "UTF-8")}"
+
+    private fun cachedGateCookie(): String =
+        gateCookie?.takeIf { System.currentTimeMillis() - gateCookieAt < GATE_TTL_MS }.orEmpty()
+
+    private fun storeGateCookie(value: String) {
+        gateCookie = value
+        gateCookieAt = System.currentTimeMillis()
     }
 
     private fun absoluteUrl(raw: String): String {
