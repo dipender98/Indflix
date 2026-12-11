@@ -226,6 +226,16 @@ object ServerFarm {
             animeOnly = true,
         ),
         ServerSpec(
+            id = "animedekho", name = "AnimeDekho",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://animedekho.tv/browse/?q={id}",
+            tvUrl = "https://animedekho.tv/browse/?q={id}",
+            referer = "https://animedekho.tv/",
+            hasSubtitles = false, timeoutSec = 45,
+            declaredLanguages = setOf("Hindi", "Tamil", "Telugu", "English", "Japanese"),
+            animeOnly = true, speed = ServerSpeed.FAST,
+        ),
+        ServerSpec(
             id = "netnaija", name = "NetNaija",
             idType = ServerIdType.TMDB,
             movieUrl = "https://netnaija.film/",

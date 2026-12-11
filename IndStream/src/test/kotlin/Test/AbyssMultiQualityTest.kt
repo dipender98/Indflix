@@ -13,6 +13,30 @@ class AbyssMultiQualityTest {
         assertEquals(listOf("av1", "h264"), sources.map { it.codec })
     }
 
+    @Test
+    fun singleEntryUsesPageHeightAndSubHost() {
+        val sources = AbyssProxy.parseSources(SINGLE, 1080)
+        assertEquals(1, sources.size)
+        assertEquals(1080, sources[0].height)
+        assertEquals(6, sources[0].resId)
+        assertEquals("hgexcwir16.sssrr.org", sources[0].domain)
+        assertEquals(224322762L, sources[0].size)
+    }
+
+    @Test
+    fun singleEntryKeepsUnknownHeight() {
+        assertEquals(listOf(0), AbyssProxy.parseSources(SINGLE).map { it.height })
+    }
+
+    private val SINGLE = """eyJzbHVnIjoiSXpwZ2ZOcHNnIiwibWQ1X2lkIjozMjgzNzQ5MCwidXNlcl9pZCI6NDE3OTI1LCJtZWRpYSI6IoWKXHUwMDE15I1R
+XHUwMDBlezY3pfpa+1x1MDAwM8XoZv77TlKcZSjV+ln0v8lcdTAwMGLDmlx1MDAxZegoxvy0XHUwMDAy6GiSM3mhTmA9tZUpgiGF
+X84rUNYwpFx1MDAxMok1PkGNXHUwMDAz79K1XHUwMDBlmkxcdTAwMTSK8eBcdTAwMTBR6rhRbjJcdTAwMDHRsM148Zj465hgXHUw
+MDFjYO0gIHXmNvo+LpJMXGbDPlx1MDAwNKtKsSHDiVx1MDAxNfiEXHUwMDFhXHUwMDE5XGLjrlxyyYuJacvtRyIsImNvbmZpZyI6
+eyJpc0Rvd25sb2FkIjp0cnVlfSwiaXNSYXciOnRydWUsImRhbm11Ijp7InZpZGVvSWQiOiJObFlYTW9YZ2dkcmJmODI1ZGZWdXVO
+QWpsQnlsaTB6dE5rM2dNbzBNR240YUxYY0pzYmYtOGJCaHk1amFGbVhveXkzc3JMVGxMSzJtWUVuS2c1Q0pYamxkcnB4YWNFNzlx
+dkkifX0=
+""".trimIndent()
+
     private val DATAS = """
 eyJzbHVnIjoiY3pvYXB0bFJIIiwibWQ1X2lkIjoyMjUwNjgwNywidXNlcl9pZCI6NDE3OTI1LCJtZWRpYSI6IkW0XVx1MDAxNMMmaXRcdTAwMT
 Fa7IxltUfhTC+4X4zxl7vRSiP/cSjrWVx1MDAwMlMszHE/ya7XSPMmUEmF2qsymVx1MDAxZEFcdTAwMDW7gbIvzFx1MDAxZC258JbllfJAXHKP

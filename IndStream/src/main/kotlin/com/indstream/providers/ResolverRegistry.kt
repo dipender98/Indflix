@@ -14,6 +14,7 @@ import com.indstream.providers.sevenmovies.SevenMoviesResolver
 
 import com.indstream.providers.addon.AddonResolver
 import com.indstream.providers.animeworld.AnimeWorldResolver
+import com.indstream.providers.animedekho.AnimeDekhoResolver
 import com.indstream.providers.atlantic.AtlanticResolver
 import com.indstream.providers.gdmirror.GdMirrorResolver
 import com.indstream.providers.hianime.HiAnimeResolver
@@ -65,6 +66,7 @@ object ResolverRegistry {
         register(NetMirrorResolver)
         register(AtlanticResolver)
         register(AnimeWorldResolver)
+        register(AnimeDekhoResolver)
         register(HiAnimeResolver)
         register(MovieBoxResolver)
         register(FourKHDHubResolver)

@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 
 import com.indstream.util.Base64Kit
@@ -32,6 +33,7 @@ object AbyssProxy {
     private const val HOST = "127.0.0.1"
     private const val CHUNK = 0x200000L
     private const val CACHE_PARTS = 6
+    private const val CDN_SUFFIX = "sssrr.org"
     private const val MAX_ENTRIES = 128
     private const val MAX_RESOLVED = 64
     private const val UA =
@@ -97,8 +99,9 @@ object AbyssProxy {
             fetchPage(embedUrl, headers)
         } ?: return@withContext emptyList()
         val encrypted = DATAS.find(page)?.groupValues?.get(2) ?: return@withContext emptyList()
-        val titleAudio = audioFromPageTitle(page)
-        val candidates = parseSources(encrypted).map {
+        val title = pageTitle(page)
+        val titleAudio = audioFromTitle(title)
+        val candidates = parseSources(encrypted, heightHintOf(title)).map {
             if (it.audioLabel.isBlank()) it.copy(audioLabel = titleAudio) else it
         }
         if (candidates.isEmpty()) return@withContext emptyList()
@@ -132,7 +135,7 @@ object AbyssProxy {
             runCatching { app.get(url, timeout = 15, headers = headers).text }.getOrNull()
         }
 
-    internal fun parseSources(encoded: String): List<Source> = runCatching {
+    internal fun parseSources(encoded: String, heightHint: Int = 0): List<Source> = runCatching {
         val root = JSONObject(String(Base64Kit.decode(encoded), StandardCharsets.ISO_8859_1))
         val slug = root.getString("slug")
         val md5Id = root.getLong("md5_id")
@@ -141,11 +144,10 @@ object AbyssProxy {
         val key = md5Hex("$userId:$slug:$md5Id").toByteArray(StandardCharsets.UTF_8)
         val media = JSONObject(String(aesCtr(Cipher.DECRYPT_MODE, key, encrypted), StandardCharsets.UTF_8))
         val mp4 = media.getJSONObject("mp4")
-        val domains = mp4.getJSONArray("domains").let { array ->
+        val domains = mp4.optJSONArray("domains")?.let { array ->
             (0 until array.length()).map { array.getString(it) }
-        }
-        if (domains.isEmpty()) return emptyList()
-        val entries = mp4.getJSONArray("sources")
+        }.orEmpty()
+        val entries = mp4.optJSONArray("sources") ?: JSONArray().put(mp4)
         val byHeight = LinkedHashMap<Int, Source>()
         for (i in 0 until entries.length()) {
             val entry = entries.optJSONObject(i) ?: continue
@@ -155,12 +157,15 @@ object AbyssProxy {
             if (size <= 0L || resId <= 0) continue
             val label = entry.optString("label").ifBlank { entry.optString("type") }
             val height = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE)
-                .find(label)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                .find(label)?.groupValues?.get(1)?.toIntOrNull()
+                ?.takeIf { it > 0 } ?: entry.optInt("height", 0).takeIf { it > 0 } ?: heightHint
             if (height in 1 until Config.MIN_HEIGHT) continue
             val codec = entry.optString("codec")
             val sub = entry.optString("sub")
             val domain = domains.firstOrNull { sub.isNotBlank() && it.contains(sub, ignoreCase = true) }
-                ?: domains[(size % domains.size).toInt()]
+                ?: domains.getOrNull((size % domains.size.coerceAtLeast(1)).toInt())
+                ?: sub.takeIf { it.isNotBlank() }?.let { "$it.$CDN_SUFFIX" }
+                ?: return@runCatching emptyList()
             val audio = listOf("audio", "lang", "language", "audio_lang", "audio_language")
                 .firstNotNullOfOrNull { name ->
                     (entry.opt(name) as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 24 }
@@ -173,9 +178,11 @@ object AbyssProxy {
         byHeight.values.sortedByDescending { it.height }
     }.getOrDefault(emptyList())
 
-    private fun audioFromPageTitle(page: String): String {
-        val title = Regex("""<title[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
+    private fun pageTitle(page: String): String =
+        Regex("""<title[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
             .find(page)?.groupValues?.get(1).orEmpty()
+
+    private fun audioFromTitle(title: String): String {
         if (!Regex("""\b(dub|dubbed|dual|multi[\s-]?audio|audio)\b""", RegexOption.IGNORE_CASE).containsMatchIn(title)) {
             return ""
         }
@@ -194,8 +201,11 @@ object AbyssProxy {
             else -> candidate.size > current.size
         }
 
-    private fun hasFtyp(data: ByteArray): Boolean =
-        data.size >= 12 && String(data, 4, 4, StandardCharsets.ISO_8859_1) == "ftyp"
+    private fun looksLikeMedia(data: ByteArray): Boolean {
+        if (data.size >= 12 && String(data, 4, 4, StandardCharsets.ISO_8859_1) == "ftyp") return true
+        return data.size >= 4 && data[0] == 0x1A.toByte() && data[1] == 0x45.toByte() &&
+            data[2] == 0xDF.toByte() && data[3] == 0xA3.toByte()
+    }
 
     private fun chunkSize(size: Long): Long = if (size > CHUNK) CHUNK else size
 
@@ -254,7 +264,7 @@ object AbyssProxy {
                     header("Range", "bytes=0-11")
                 }.build()
                 client.newCall(request).execute().use { response ->
-                    response.isSuccessful && hasFtyp(response.body.bytes())
+                    response.isSuccessful && looksLikeMedia(response.body.bytes())
                 }
             }.getOrDefault(false)
             if (ok) return true
