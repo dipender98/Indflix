@@ -19,6 +19,7 @@ import com.indstream.util.heightHintOf
 import com.indstream.util.htmlLooksLikeChallenge
 import com.indstream.util.okHeaders
 import com.indstream.providers.gdmirror.GdMirrorResolver
+import com.indstream.providers.modiplay.ModiplayKit
 import com.indstream.providers.ProviderResolver
 import com.indstream.providers.ResolveContext
 import com.indstream.providers.ResolveSupport
@@ -347,89 +348,16 @@ object MultiMoviesResolver : ProviderResolver {
         season: Int,
         episode: Int,
     ): List<RawStream> {
-        val referer = "https://rozgarlelo.modiplay.xyz/"
-        val links = LinkedHashSet<String>()
-        val pages = cineverseDownloadPages(title, year, type, season, episode)
-        coroutineScope {
-            val pageJob = async { fetchText(embed, referer) }
-            val pageJobs = pages.map { candidate -> async { candidate to fetchText(candidate, referer) } }
-            val page = pageJob.await() ?: ""
-            if (!htmlLooksLikeChallenge(page)) collectCineverseLinks(page, links)
-            for (job in pageJobs) {
-                val body = job.await().second
-                if (!body.isNullOrBlank() && !htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
-            }
-            if (links.isEmpty()) {
-                translateProxy(embed)?.let { proxy ->
-                    val body = fetchText(proxy, referer) ?: ""
-                    if (!htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
-                }
-                for (candidate in pages) {
-                    translateProxy(candidate)?.let { proxy ->
-                        val proxied = fetchText(proxy, referer) ?: return@let
-                        if (!htmlLooksLikeChallenge(proxied)) collectCineverseLinks(proxied, links)
-                    }
-                }
-            }
-        }
+        val pages = listOf(embed) + ModiplayKit.downloadPages(title, year, type, season, episode)
+        val links = ModiplayKit.collectFromPages(pages)
         if (links.isEmpty()) return emptyList()
-        return coroutineScope {
-            links.map { link -> async { resolveCineverseLink(spec, link, title) } }.awaitAll().filterNotNull()
-        }
+        return ModiplayKit.resolve(spec, links, title)
     }
 
-    internal fun collectCineverseLinks(html: String, out: MutableSet<String>) {
-        val normalized = html.replace("&amp;", "&")
-        val text = buildString {
-            append(normalized)
-            Regex("""https?://translate\.google\.com/website\?[^"']*?[?&]u=([^&"']+)""", RegexOption.IGNORE_CASE)
-                .findAll(normalized)
-                .forEach { match ->
-                    runCatching { java.net.URLDecoder.decode(match.groupValues[1], "UTF-8") }
-                        .getOrNull()
-                        ?.takeIf { it.startsWith("http") }
-                        ?.let { append('\n').append(it) }
-                }
-        }
-        Regex("""https?://(?:www\.)?hanerix\.com/f/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-            .findAll(text).forEach { out += "https://hanerix.com/e/${it.groupValues[1]}" }
-        Regex("""https?://(?:www\.)?hanerix\.com/e/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-            .findAll(text).forEach { out += "https://hanerix.com/e/${it.groupValues[1]}" }
-        Regex("""https?://(?:www\.)?(?:minochinos|callistanise)\.com/download/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-            .findAll(text).forEach { out += "https://minochinos.com/embed/${it.groupValues[1]}" }
-        Regex("""https?://(?:www\.)?(?:minochinos|callistanise)\.com/embed/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-            .findAll(text).forEach { out += "https://minochinos.com/embed/${it.groupValues[1]}" }
-        Regex("""https?://(?:www\.)?(?:morencius|earnvids)\.[a-z]+/(?:v|embed)/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-            .findAll(text).forEach { out += it.value }
-        Regex("""proxy\.php\?[^"']+""", RegexOption.IGNORE_CASE).findAll(text).forEach { match ->
-            val params = match.value.substringAfter('?', "")
-                .split('&')
-                .mapNotNull {
-                    val key = it.substringBefore('=', "").trim().lowercase()
-                    val value = it.substringAfter('=', "").trim()
-                    if (key.isBlank() || value.isBlank()) null else key to value
-                }
-                .toMap()
-            val code = params["c"]?.takeIf { it.matches(Regex("""[A-Za-z0-9]+""")) } ?: return@forEach
-            when (params["p"]?.lowercase()) {
-                "streamhg" -> out += "https://hanerix.com/e/$code"
-                "earnvids", "minochinos" -> out += "https://minochinos.com/embed/$code"
-            }
-        }
-    }
+    internal fun collectCineverseLinks(html: String, out: MutableSet<String>) =
+        ModiplayKit.collectLinks(html, out)
 
-    internal fun translateProxy(url: String): String? {
-        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
-        val host = uri.host?.takeIf { it.contains('.') } ?: return null
-        val proxyHost = host.replace("-", "--").replace(".", "-") + ".translate.goog"
-        val path = buildString {
-            append(uri.rawPath?.takeIf { it.isNotBlank() } ?: "/")
-            if (!uri.rawQuery.isNullOrBlank()) append('?').append(uri.rawQuery)
-            append(if (uri.rawQuery.isNullOrBlank()) '?' else '&')
-            append("_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en")
-        }
-        return "https://$proxyHost$path"
-    }
+    internal fun translateProxy(url: String): String? = ModiplayKit.translateProxy(url)
 
     internal fun cineverseDownloadPages(
         title: String,
@@ -437,71 +365,7 @@ object MultiMoviesResolver : ProviderResolver {
         type: String,
         season: Int,
         episode: Int,
-    ): List<String> {
-        val cleanTitle = title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""), "")
-        val slug = cleanTitle.lowercase().replace(Regex("""[^a-z0-9]+"""), "-").trim('-')
-        if (slug.isBlank()) return emptyList()
-        val base = "https://rozgarlelo.modiplay.xyz/download/$slug"
-        val releaseYear = year?.take(4)?.toIntOrNull() ?: 0
-        if (type == "movie") {
-            return if (releaseYear > 0) listOf(base, "$base-$releaseYear") else listOf(base)
-        }
-        val s = season.coerceAtLeast(1)
-        val e = episode.coerceAtLeast(1)
-        return listOf("$base-s%02de%02d".format(s, e))
-    }
-
-    private suspend fun resolveCineverseLink(
-        spec: ServerSpec,
-        link: String,
-        title: String,
-    ): RawStream? {
-        val referer = "https://rozgarlelo.modiplay.xyz/"
-        var body = fetchText(link, referer)
-        if (body.isNullOrBlank() || htmlLooksLikeChallenge(body)) {
-            body = translateProxy(link)?.let { fetchText(it, referer) }
-        }
-        if (body.isNullOrBlank() || htmlLooksLikeChallenge(body)) return null
-        val origin = PlaybackHeaders.originOf(link) ?: return null
-        val media = FileHostKit.packedHlsUrls(body, link)
-            .sortedBy { url ->
-                when {
-                    url.contains("/hls2/", true) -> 0
-                    url.contains("/hls3/", true) -> 1
-                    url.contains("/hls4/", true) -> 2
-                    else -> 3
-                }
-            }
-            .map { HostMedia(it, true) }
-        if (media.isEmpty()) return null
-        val label = when {
-            link.contains("hanerix", true) -> "StreamHG"
-            link.contains("minochinos", true) || link.contains("callistanise", true) ||
-                link.contains("morencius", true) || link.contains("earnvids", true) -> "EarnVids"
-            else -> FileHostKit.prettyHost(FileHostKit.hostOf(link))
-        }
-        val headers = PlaybackHeaders.forStream(link, mapOf("Referer" to link, "Origin" to origin))
-        // Sequential: the first candidate usually answers in a second, and racing them all would
-        // make every miss pay the full timeout instead.
-        for (item in media) {
-            val probe = FileHostKit.probeHls(item.url, headers, timeoutSec = 5) ?: continue
-            if (probe.height in 1 until Config.MIN_HEIGHT) continue
-            return RawStream(
-                serverId = spec.id,
-                serverName = "Multimovies $label",
-                url = item.url,
-                isM3u8 = true,
-                referer = link,
-                qualityHint = probe.height,
-                audioLabel = probe.audioLabel,
-                mediaLabel = title,
-                inlineManifest = probe.master,
-                extraHeaders = headers,
-                verified = true,
-            )
-        }
-        return null
-    }
+    ): List<String> = ModiplayKit.downloadPages(title, year, type, season, episode)
 
     /** Wall-clock budget for the embed fan-out: whatever resolved by then is returned. */
     private const val EMBED_BUDGET_MS = 6_000L
