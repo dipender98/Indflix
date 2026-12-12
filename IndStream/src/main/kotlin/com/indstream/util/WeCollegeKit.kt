@@ -129,6 +129,13 @@ internal fun movyAudio(quality: String): String {
     return if (LinkNaming.hasMultiMarker(q)) "Multi" else ""
 }
 
+internal fun wecollegeHeaders(referer: String): Map<String, String> = mapOf(
+    "Referer" to referer,
+    "Origin" to referer.trimEnd('/'),
+    "User-Agent" to HttpKit.userAgent,
+    "Accept-Language" to "en-US,en;q=0.9",
+)
+
 internal fun movyEncode(s: String): String {
     val once = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     return java.net.URLEncoder.encode(once, "UTF-8").replace("+", "%20")
@@ -148,12 +155,7 @@ internal suspend fun resolveWecollegeSources(
     if (type != "movie" && (season <= 0 || episode <= 0)) return emptyList()
     return try {
     val base = "https://api.wecollege.net"
-    val origin = referer.trimEnd('/')
-    val headers = mapOf(
-        "Referer" to referer,
-        "Origin" to origin,
-        "User-Agent" to HttpKit.userAgent,
-    )
+    val headers = wecollegeHeaders(referer)
     val seedText = withTimeoutOrNull(6_000L) {
         catching { app.get("$base/seed?mediaId=$tmdbId", timeout = 6, headers = headers).text }.getOrNull()
     } ?: run { Log.w(logTag, "seed no response"); return emptyList() }

@@ -54,12 +54,28 @@ object NetMirrorResolver : ProviderResolver {
         val base = spec.referer?.trimEnd('/')?.takeIf { it.startsWith("http") } ?: return emptyList()
         val headers = okHeaders("$base/")
         val tvParams = if (type == "tv") "&se=$season&ep=$episode" else ""
+        var etToken = ""
+
+        suspend fun refreshEt() {
+            val watch = if (type == "tv") {
+                "$base/watch-tmdb/$id?type=tv&se=$season&ep=$episode"
+            } else {
+                "$base/watch-tmdb/$id?type=movie"
+            }
+            val html = withTimeoutOrNull(10_000L) {
+                catching { app.get(watch, timeout = 10, headers = headers).text }.getOrNull()
+            }
+            embedTokenOf(html).takeIf { it.isNotBlank() }?.let { etToken = it }
+        }
 
         suspend fun fetchEmbed(dub: String?, dubdp: String?): org.json.JSONObject? {
             val query = buildString {
                 if (type == "tv") append("?type=tv").append(tvParams)
                 else append("?type=movie")
                 if (dub != null) { append("&dub=").append(dub); append("&dubdp=").append(dubdp) }
+                if (etToken.isNotBlank()) {
+                    append("&et=").append(java.net.URLEncoder.encode(etToken, "UTF-8"))
+                }
             }
             repeat(2) { attempt ->
                 val jsonText = withTimeoutOrNull(12_000L) {
@@ -106,6 +122,7 @@ object NetMirrorResolver : ProviderResolver {
             return withJsonSubtitles(out, root, base)
         }
 
+        refreshEt()
         val (defaultRoot, vText) = coroutineScope {
             val rootA = async { fetchEmbed(null, null) }
             val varsA = async {
@@ -125,7 +142,12 @@ object NetMirrorResolver : ProviderResolver {
             }
             rootA.await() to varsA.await()
         }
-        val defaultStreams = streamsOf(defaultRoot, null)
+        var defaultRootFinal = defaultRoot
+        if (defaultRootFinal?.optBoolean("needToken", false) == true) {
+            refreshEt()
+            defaultRootFinal = fetchEmbed(null, null)
+        }
+        val defaultStreams = streamsOf(defaultRootFinal, null)
 
         val dubList = catching {
             org.json.JSONObject(vText ?: return@catching emptyList()).optJSONArray("variants").let { arr ->
@@ -161,14 +183,14 @@ object NetMirrorResolver : ProviderResolver {
         val out = ArrayList<RawStream>(byFile.size)
         out += byFile.values
         if (out.isEmpty()) {
-            if (defaultRoot == null) {
+            if (defaultRootFinal == null) {
                 Log.w("NetMirror", "no API response for $id ($type)")
                 return emptyList()
             }
-            if (!defaultRoot.optBoolean("ok", false)) {
+            if (!defaultRootFinal.optBoolean("ok", false)) {
                 throw CleanMissException("netmirror: not mirrored (ok=false) for $id")
             }
-            Log.w("NetMirror", "ok=true but no stream urls; keys=${namesOf(defaultRoot)}")
+            Log.w("NetMirror", "ok=true but no stream urls; keys=${namesOf(defaultRootFinal)}")
             return emptyList()
         }
         Log.d("NetMirror",
@@ -176,6 +198,11 @@ object NetMirrorResolver : ProviderResolver {
         out.sortByDescending { it.qualityHint }
         return out
     }
+
+    internal fun embedTokenOf(html: String?): String =
+        html?.let { DATA_ET.find(it)?.groupValues?.get(1) }.orEmpty()
+
+    private val DATA_ET = Regex("data-et=\"([^\"]+)\"")
 
     internal fun netmirrorDubLabel(language: String?, isOriginal: Boolean): String? {
         if (isOriginal) return "Original"

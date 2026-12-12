@@ -28,6 +28,32 @@ object VidBoltResolver : ProviderResolver {
     private const val VIDBOLT_ORIGIN = "https://vidbolt.xyz"
     internal val VIDBOLT_SERVERS = listOf("orion", "callisto", "vega", "quantum", "quasar")
 
+    internal val TOKEN_RE = Regex("""__vbTok\s*=\s*"([^"]+)"""")
+
+    internal fun vidboltToken(pageHtml: String?): String? =
+        pageHtml?.let { TOKEN_RE.find(it)?.groupValues?.get(1) }
+            ?.takeIf { it.isNotBlank() }
+
+    private val EMBED_HEADERS = mapOf(
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+        "Sec-Fetch-Dest" to "iframe",
+        "Sec-Fetch-Mode" to "navigate",
+        "Sec-Fetch-Site" to "same-origin",
+        "Upgrade-Insecure-Requests" to "1",
+    )
+
+    private fun apiHeaders(token: String?): Map<String, String> {
+        val h = LinkedHashMap<String, String>()
+        h["Accept"] = "*/*"
+        h["Accept-Language"] = "en-US,en;q=0.9"
+        h["Sec-Fetch-Dest"] = "empty"
+        h["Sec-Fetch-Mode"] = "cors"
+        h["Sec-Fetch-Site"] = "same-origin"
+        if (!token.isNullOrBlank()) h["X-VB-Token"] = token
+        return h
+    }
+
     internal data class VidboltSource(
         val url: String,
         val kind: String,
@@ -67,14 +93,18 @@ object VidBoltResolver : ProviderResolver {
         val origin = VIDBOLT_ORIGIN
         val api = if (type == "movie") ServerFarm.buildMovieUrl(spec, tmdbId.toString())
         else ServerFarm.buildTvUrl(spec, tmdbId.toString(), season, episode)
+        val embed = if (type == "movie") "$origin/movie/$tmdbId"
+        else "$origin/tv/$tmdbId/$season/$episode"
+        val token = vidboltToken(fetchText(embed, "$origin/", timeoutSec = 8, headers = EMBED_HEADERS))
+        val apiHeaders = apiHeaders(token)
         val payloads = ArrayList<String>(VIDBOLT_SERVERS.size)
-        val first = fetchText(api, "$origin/", timeoutSec = 8)
+        val first = fetchText(api, embed, timeoutSec = 8, headers = apiHeaders)
         if (first != null && vidboltSources(first).isNotEmpty()) payloads += first
         if (payloads.isEmpty()) {
             val deadline = System.currentTimeMillis() + 15_000L
             for (server in VIDBOLT_SERVERS) {
                 if (System.currentTimeMillis() >= deadline) break
-                val text = fetchText("$api&only=$server", "$origin/", timeoutSec = 6) ?: continue
+                val text = fetchText("$api&only=$server", embed, timeoutSec = 6, headers = apiHeaders) ?: continue
                 if (vidboltSources(text).isNotEmpty()) payloads += text
             }
         }

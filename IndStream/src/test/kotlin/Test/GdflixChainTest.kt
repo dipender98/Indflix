@@ -54,6 +54,23 @@ class GdflixChainTest {
     }
 
     @Test
+    fun googleVideoLink_readsRedirectTargetParam() {
+        val direct = "https://video-downloads.googleusercontent.com/ADGP_token-123"
+        assertEquals(
+            direct,
+            GatewayKit.googleVideoLink("", "https://fastdl-one.pages.dev/?url=$direct"),
+        )
+        assertEquals(
+            direct,
+            GatewayKit.googleVideoLink(
+                "",
+                "https://fastdl-one.pages.dev/?url=https%3A%2F%2Fvideo-downloads.googleusercontent.com%2FADGP_token-123",
+            ),
+        )
+        assertEquals(null, GatewayKit.redirectTargetOf("https://busycdn.instadl.rest/abc?bytes=100"))
+    }
+
+    @Test
     fun gdflixMirrorLinks_readsGatewayFinalUrl() {
         val out = GatewayKit.gdflixMirrorLinks(
             "<html>no links</html>",

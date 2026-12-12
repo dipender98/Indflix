@@ -33,6 +33,14 @@ class NetMirrorTest {
     }
 
     @Test
+    fun netmirrorEmbedToken_extractedFromWatchPage() {
+        val html = """<div data-tmdbid="27205" data-et="tpy7k0.abC_dEf-123" data-type="movie"></div>"""
+        assertEquals("tpy7k0.abC_dEf-123", NetMirrorResolver.embedTokenOf(html))
+        assertEquals("", NetMirrorResolver.embedTokenOf("<div>no token</div>"))
+        assertEquals("", NetMirrorResolver.embedTokenOf(null))
+    }
+
+    @Test
     fun netmirrorDubLabel_policyOriginalPlusEnglishPlusIndian() {
         assertEquals("Original", NetMirrorResolver.netmirrorDubLabel("Japanese dub", isOriginal = true))
         assertEquals("Original", NetMirrorResolver.netmirrorDubLabel("Korean", isOriginal = true))

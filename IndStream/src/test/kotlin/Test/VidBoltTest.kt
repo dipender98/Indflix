@@ -52,6 +52,19 @@ class VidBoltTest {
     }
 
     @Test
+    fun vidboltToken_extractsFromEmbedPage() {
+        val html = """window.__vbTok="1797123232623.N6TexqeTNp_p3D3INeP7Lm4xX5gsgNeIa-0epW14MUQ";var q="type=movie&id=27205";"""
+        assertEquals(
+            "1797123232623.N6TexqeTNp_p3D3INeP7Lm4xX5gsgNeIa-0epW14MUQ",
+            VidBoltResolver.vidboltToken(html),
+        )
+        assertEquals(null, VidBoltResolver.vidboltToken(null))
+        assertEquals(null, VidBoltResolver.vidboltToken(""))
+        assertEquals(null, VidBoltResolver.vidboltToken("<html>no token here</html>"))
+        assertEquals(null, VidBoltResolver.vidboltToken("""window.__vbTok=""""""))
+    }
+
+    @Test
     fun vidboltSources_keepsInlineDashManifest() {
         val json = """
             {"stream":{"server":"orion","sources":[

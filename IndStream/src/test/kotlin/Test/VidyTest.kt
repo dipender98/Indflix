@@ -2,6 +2,7 @@ package Test
 
 import com.indstream.catalog.ServerFarm
 import com.indstream.catalog.ServerIdType
+import com.indstream.util.wecollegeHeaders
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,5 +27,14 @@ class VidyTest {
         assertEquals("https://www.vidy.st/", s.referer)
         assertTrue(s.supports4k)
         assertFalse(s.animeOnly)
+    }
+
+    @Test
+    fun wecollegeHeaders_sendLanguageAndOrigin() {
+        val h = wecollegeHeaders("https://www.vidy.st/")
+        assertEquals("https://www.vidy.st/", h["Referer"])
+        assertEquals("https://www.vidy.st", h["Origin"])
+        assertTrue(h["Accept-Language"].isNullOrBlank() == false)
+        assertTrue(h["User-Agent"].isNullOrBlank() == false)
     }
 }

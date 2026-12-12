@@ -326,13 +326,54 @@ internal object GatewayKit {
     }
 
     internal fun googleVideoLink(html: String, finalUrl: String): String? {
-        val raw = GOOGLE_VIDEO.find(html)?.groupValues?.get(1)
-            ?: finalUrl.substringAfter("dl.php?link=", "")
-                .takeIf { it.startsWith("http") }
-            ?: return null
-        return runCatching {
-            java.net.URLDecoder.decode(raw.replace("&amp;", "&"), "UTF-8")
-        }.getOrNull()?.takeIf { it.startsWith("http") }
+        GOOGLE_VIDEO.find(html)?.groupValues?.get(1)?.let { raw ->
+            return decodeRedirect(raw)
+        }
+        finalUrl.substringAfter("dl.php?link=", "")
+            .takeIf { it.startsWith("http") }?.let { raw ->
+                return decodeRedirect(raw)
+            }
+        return redirectTargetOf(finalUrl)
+    }
+
+    private fun decodeRedirect(raw: String): String? = runCatching {
+        java.net.URLDecoder.decode(raw.replace("&amp;", "&"), "UTF-8")
+    }.getOrNull()?.takeIf { it.startsWith("http") }
+
+    internal fun redirectTargetOf(url: String): String? {
+        val marker = when {
+            url.contains("?url=") -> "?url="
+            url.contains("&url=") -> "&url="
+            else -> return null
+        }
+        val raw = url.substringAfter(marker).substringBefore('#').trim()
+        val decoded = if (raw.contains("%3a", true) || raw.contains("%2f", true)) {
+            runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: return null
+        } else {
+            raw
+        }
+        return decoded.takeIf { it.startsWith("http") }
+    }
+
+    internal suspend fun unwrapFileRedirect(url: String, referer: String?): String? {
+        if (!REDIRECTOR_HOST.containsMatchIn(url)) return url
+        val res = withTimeoutOrNull(12_000L) {
+            catching {
+                app.get(
+                    url, timeout = 12,
+                    headers = okHeaders(referer) + mapOf("Range" to "bytes=0-0"),
+                )
+            }.getOrNull()
+        } ?: return if (url.contains("drivebot", true)) null else url
+        val finalUrl = res.url
+        googleVideoLink("", finalUrl)?.let { return it }
+        if (finalUrl.contains("googleusercontent", true)) return finalUrl
+        val contentType = res.headers["Content-Type"].orEmpty()
+        if (contentType.contains("html", true)) {
+            val text = catching { res.text }.getOrNull().orEmpty()
+            googleVideoLink(text, finalUrl)?.let { return it }
+        }
+        return url
     }
 
     internal fun pixeldrainDirect(url: String): String? {
@@ -360,8 +401,11 @@ internal object GatewayKit {
             catching { app.get(url, timeout = 12, headers = okHeaders(referer)) }.getOrNull()
         } ?: return emptyList()
         if (res.text.isBlank()) return emptyList()
-        return gdflixMirrorLinks(res.text, res.url).take(MAX_FILE_LINKS).map { u ->
-            Triple(u, qualityText(u), "")
+        val mirrors = gdflixMirrorLinks(res.text, res.url).take(MAX_FILE_LINKS)
+        return coroutineScope {
+            mirrors.map { u ->
+                async { unwrapFileRedirect(u, referer) ?: u }
+            }.awaitAll().distinct().map { u -> Triple(u, qualityText(u), "") }
         }
     }
 
@@ -461,7 +505,8 @@ internal object GatewayKit {
             return out
         }
         if (VIDEO_EXT.containsMatchIn(host) || DIRECT_FILE_HOST_RE.containsMatchIn(host)) {
-            out += rawFile(spec, label.ifBlank { hostLabel }, host, referer, hostLang, size)
+            val direct = unwrapFileRedirect(host, referer) ?: return out
+            out += rawFile(spec, label.ifBlank { hostLabel }, direct, referer, hostLang, size)
             return out
         }
         if (host.contains("hubcloud.", ignoreCase = true) ||
@@ -580,6 +625,7 @@ internal object GatewayKit {
     internal val PIXELDRAIN_SHORT = Regex("""pixeldrain\.[a-z]+/u/([a-zA-Z0-9]+)""")
     internal val GDSHINE_SHORT = Regex("""gdshine\.[a-z.]+/s/([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
     internal val GDFLIX_MIRROR_HOST = Regex("""(?i)(instadl|busycdn|pixeldrain|workers\.dev)""")
+    internal val REDIRECTOR_HOST = Regex("""(?i)(instadl|busycdn|drivebot\.sbs)""")
     internal val GOOGLE_VIDEO =
         Regex("""(https?://video-downloads\.googleusercontent\.com/[^"'\s<>]+)""")
     internal val TOKEN_URL_ABS = Regex("""https?://[^"' ]*?(?:hubcloud|hubdrive)\.php\?[^"' ]+""")
