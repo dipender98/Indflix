@@ -16,3 +16,6 @@ MANDATORY: Before making ANY code changes or writing ANY code, read `.roomodes` 
 - `FileHostKit.unpack` must never throw: packers use radix up to 62 and one exception aborts a whole provider run.
 - AnimeDekho fan-out is capped at 6 s; return the sources that finished instead of waiting on dead mirrors.
 - Emit one link per stream and let the player expose audio tracks; never split a master into per-language loopback URLs.
+- A multi-audio master (`#EXT-X-MEDIA:TYPE=AUDIO`) must still be served from loopback with absolute URIs. Handing the raw master to the player breaks StreamHG/EarnVids style CDNs; `ManifestLanguageProxy.urlFor(master, url)` without a language keeps every audio group.
+- Do not force `requiresBridge = true` on Toonix: its worker mp4s return an empty body through the local bridge. Bridge only HLS there.
+- ffprobe cannot reach several CDNs (acek-cdn, premilkyway, fcxmb, ravok, instadl) that the plugin's own OkHttp layer fetches fine, so a probe failure is not proof of a plugin bug. Verify a link by fetching it with the plugin's client first.

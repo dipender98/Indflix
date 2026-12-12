@@ -331,7 +331,11 @@ object StreamEngine {
                     else -> r.tagLabel
                 }
                 run emitOne@ {
-                    val playUrl = raw.url
+                    // Multi-audio masters fail on several CDNs when the player fetches them directly,
+                    // so serve the same master with absolute URIs from loopback instead of one link per language.
+                    val playUrl = if (languages.size > 1) {
+                        master?.let { ManifestLanguageProxy.urlFor(it, raw.url) } ?: raw.url
+                    } else raw.url
                     val qualityKey = quality.takeIf { it > 0 }?.let { "${raw.serverName}|$it|$audioTag" }
                     if (qualityKey != null &&
                         (!emittedQualityKeys.add(qualityKey) || !guard.qualities.add(qualityKey))
