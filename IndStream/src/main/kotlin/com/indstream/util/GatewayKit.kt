@@ -340,6 +340,31 @@ internal object GatewayKit {
         return "${m.groupValues[1]}/api/file/${m.groupValues[2]}"
     }
 
+    internal fun gdflixMirrorLinks(html: String, finalUrl: String): List<String> {
+        googleVideoLink(html, finalUrl)?.let { return listOf(it) }
+        val doc = Jsoup.parse(html, finalUrl)
+        val out = ArrayList<String>()
+        for (a in doc.select("a[href]")) {
+            var href = a.attr("abs:href").trim()
+            if (!href.startsWith("http") || isArchiveUrl(href)) continue
+            if (href.contains("/login") || href.contains("t.me") || href.contains("/tg/")) continue
+            if (!GDFLIX_MIRROR_HOST.containsMatchIn(href) && !VIDEO_EXT.containsMatchIn(href)) continue
+            pixeldrainDirect(href)?.let { href = it }
+            out.add(href)
+        }
+        return out.distinct()
+    }
+
+    internal suspend fun gdflixFiles(url: String, referer: String): List<Triple<String, String, String>> {
+        val res = withTimeoutOrNull(12_000L) {
+            catching { app.get(url, timeout = 12, headers = okHeaders(referer)) }.getOrNull()
+        } ?: return emptyList()
+        if (res.text.isBlank()) return emptyList()
+        return gdflixMirrorLinks(res.text, res.url).take(MAX_FILE_LINKS).map { u ->
+            Triple(u, qualityText(u), "")
+        }
+    }
+
     internal fun rawFile(
         spec: ServerSpec,
         label: String,
@@ -424,6 +449,15 @@ internal object GatewayKit {
             out += rawFile(
                 spec, label.ifBlank { stream.second }, stream.first, referer, hostLang, size,
             )
+            return out
+        }
+        if (host.contains("gdflix", ignoreCase = true)) {
+            for ((url, quality, fileLang) in gdflixFiles(host, referer)) {
+                out += rawFile(
+                    spec, label.ifBlank { quality }, url, referer,
+                    fileLang.ifBlank { hostLang }, size,
+                )
+            }
             return out
         }
         if (VIDEO_EXT.containsMatchIn(host) || DIRECT_FILE_HOST_RE.containsMatchIn(host)) {
@@ -545,6 +579,7 @@ internal object GatewayKit {
         Regex("""(?i)(https?://pixeldrain\.[a-z.]+)/(?:api/file|u)/([A-Za-z0-9_\-]+)""")
     internal val PIXELDRAIN_SHORT = Regex("""pixeldrain\.[a-z]+/u/([a-zA-Z0-9]+)""")
     internal val GDSHINE_SHORT = Regex("""gdshine\.[a-z.]+/s/([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
+    internal val GDFLIX_MIRROR_HOST = Regex("""(?i)(instadl|busycdn|pixeldrain|workers\.dev)""")
     internal val GOOGLE_VIDEO =
         Regex("""(https?://video-downloads\.googleusercontent\.com/[^"'\s<>]+)""")
     internal val TOKEN_URL_ABS = Regex("""https?://[^"' ]*?(?:hubcloud|hubdrive)\.php\?[^"' ]+""")
