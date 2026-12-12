@@ -88,7 +88,9 @@ object BollyflixResolver : ProviderResolver {
             repeat(3) {
                 val next = mutableListOf<Pair<String, String>>()
                 for ((url, tag) in pending) {
-                    if (GatewayKit.DIRECT_FILE_HOST_RE.containsMatchIn(url)) {
+                    if (GatewayKit.DIRECT_FILE_HOST_RE.containsMatchIn(url) ||
+                        url.contains("gdflix", ignoreCase = true)
+                    ) {
                         expanded.putIfAbsent(url, tag)
                         continue
                     }

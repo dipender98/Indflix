@@ -206,6 +206,16 @@ object ServerFarm {
             speed = ServerSpeed.SLOW, downloadFriendly = true,
         ),
         ServerSpec(
+            id = "mkvbase", name = "Mkvbase",
+            idType = ServerIdType.TMDB,
+            movieUrl = "https://mkvbase.site/api/links",
+            tvUrl = "https://mkvbase.site/api/links",
+            referer = "https://mkvbase.site/",
+            hasSubtitles = false, timeoutSec = 60,
+            speed = ServerSpeed.SLOW, downloadFriendly = true,
+            supports4k = true, fallbackId = "hdhub4u",
+        ),
+        ServerSpec(
             id = "7movies", name = "7Movies",
             idType = ServerIdType.TMDB,
             movieUrl = "https://7movies.ws/api/downloads?type=movie&id={id}",

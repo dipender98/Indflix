@@ -24,6 +24,7 @@ object Domains {
         "4khdhub" to "https://4khdhub.one",
         "hdhub4u" to "https://new8.hdhub4u.cl",
         "moviesdrive" to "https://new3.moviesdrive.beer",
+        "mkvbase" to "https://mkvbase.site",
     )
 
     private val map = ConcurrentHashMap<String, String>()
