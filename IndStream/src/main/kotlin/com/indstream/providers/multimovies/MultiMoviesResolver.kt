@@ -134,6 +134,7 @@ object MultiMoviesResolver : ProviderResolver {
         season: Int,
         episode: Int,
     ): List<RawStream> {
+        val started = System.currentTimeMillis()
         val custom = when (multimoviesEmbedProvider(embed)) {
             "vidrift" -> runCatching {
                 VidriftResolver.resolve(
@@ -160,10 +161,11 @@ object MultiMoviesResolver : ProviderResolver {
                 resolveVidout(spec.copy(recordHealth = false), tmdbId, type, season)
             }.getOrDefault(emptyList())
             "gdmirror" -> runCatching {
+                // GD Mirror keys movies by IMDB id, and the embed URL already carries it.
                 GdMirrorResolver.resolve(
                     ResolveContext(
-                        spec.copy(recordHealth = false), tmdbId, null, type, season, episode,
-                        ServerIdType.TMDB, tmdbId.toString(), "", "",
+                        spec.copy(recordHealth = false), tmdbId, IMDB_IN_EMBED.find(embed)?.value,
+                        type, season, episode, ServerIdType.TMDB, tmdbId.toString(), "", "",
                     ),
                 )
             }.getOrDefault(emptyList())
@@ -176,17 +178,20 @@ object MultiMoviesResolver : ProviderResolver {
             else -> emptyList()
         }
         if (custom.isNotEmpty()) return custom
+        // A dedicated resolver that spent its budget means this host has nothing for the title;
+        // re-fetching the same page generically only adds latency.
+        if (System.currentTimeMillis() - started > 1_500) return emptyList()
         val embedSpec = spec.copy(
             id = "mm-embed",
             movieUrl = embed,
             tvUrl = embed,
             referer = postUrl,
             isJsonApi = false,
-            timeoutSec = 15,
+            timeoutSec = 3,
             recordHealth = false,
         )
         return runCatching {
-            withTimeoutOrNull(15_000L) {
+            withTimeoutOrNull(3_000L) {
                 ResolveSupport.resolveOne(embedSpec, 0, null, type, season, episode, ServerIdType.TMDB)
             }.orEmpty()
         }.getOrDefault(emptyList()).map {
@@ -344,22 +349,27 @@ object MultiMoviesResolver : ProviderResolver {
     ): List<RawStream> {
         val referer = "https://rozgarlelo.modiplay.xyz/"
         val links = LinkedHashSet<String>()
-        val page = fetchText(embed, referer) ?: ""
-        if (!htmlLooksLikeChallenge(page)) collectCineverseLinks(page, links)
-        if (links.isEmpty()) {
-            translateProxy(embed)?.let { proxy ->
-                val body = fetchText(proxy, referer) ?: ""
-                if (!htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
+        val pages = cineverseDownloadPages(title, year, type, season, episode)
+        coroutineScope {
+            val pageJob = async { fetchText(embed, referer) }
+            val pageJobs = pages.map { candidate -> async { candidate to fetchText(candidate, referer) } }
+            val page = pageJob.await() ?: ""
+            if (!htmlLooksLikeChallenge(page)) collectCineverseLinks(page, links)
+            for (job in pageJobs) {
+                val body = job.await().second
+                if (!body.isNullOrBlank() && !htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
             }
-        }
-        for (candidate in cineverseDownloadPages(title, year, type, season, episode)) {
-            val body = fetchText(candidate, referer)
-            if (!body.isNullOrBlank() && !htmlLooksLikeChallenge(body)) {
-                collectCineverseLinks(body, links)
-            }
-            translateProxy(candidate)?.let { proxy ->
-                val proxied = fetchText(proxy, referer) ?: return@let
-                if (!htmlLooksLikeChallenge(proxied)) collectCineverseLinks(proxied, links)
+            if (links.isEmpty()) {
+                translateProxy(embed)?.let { proxy ->
+                    val body = fetchText(proxy, referer) ?: ""
+                    if (!htmlLooksLikeChallenge(body)) collectCineverseLinks(body, links)
+                }
+                for (candidate in pages) {
+                    translateProxy(candidate)?.let { proxy ->
+                        val proxied = fetchText(proxy, referer) ?: return@let
+                        if (!htmlLooksLikeChallenge(proxied)) collectCineverseLinks(proxied, links)
+                    }
+                }
             }
         }
         if (links.isEmpty()) return emptyList()
@@ -471,8 +481,10 @@ object MultiMoviesResolver : ProviderResolver {
             else -> FileHostKit.prettyHost(FileHostKit.hostOf(link))
         }
         val headers = PlaybackHeaders.forStream(link, mapOf("Referer" to link, "Origin" to origin))
+        // Sequential: the first candidate usually answers in a second, and racing them all would
+        // make every miss pay the full timeout instead.
         for (item in media) {
-            val probe = FileHostKit.probeHls(item.url, headers, timeoutSec = 8) ?: continue
+            val probe = FileHostKit.probeHls(item.url, headers, timeoutSec = 5) ?: continue
             if (probe.height in 1 until Config.MIN_HEIGHT) continue
             return RawStream(
                 serverId = spec.id,
@@ -492,7 +504,9 @@ object MultiMoviesResolver : ProviderResolver {
     }
 
     /** Wall-clock budget for the embed fan-out: whatever resolved by then is returned. */
-    private const val EMBED_BUDGET_MS = 7_000L
+    private const val EMBED_BUDGET_MS = 6_000L
+
+    private val IMDB_IN_EMBED = Regex("""tt\d{7,8}""")
 
     private val PLACEHOLDER_URL = Regex("""\{\w+\}|api_key=\.\.\.$""")
     private val MULTIMOVIES_EMBED_RE = Regex(

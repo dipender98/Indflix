@@ -41,13 +41,24 @@ object ManifestLanguageProxy {
         return "http://$HOST:$boundPort/$key.m3u8"
     }
 
+    /** True when audio groups carry no usable LANGUAGE: the one case the player cannot render
+     *  on its own, because it has no track to select. Everything else plays direct. */
+    internal fun needsLanguageRewrite(master: String): Boolean =
+        ManifestKit.normalizeHls(master).lineSequence().any { line ->
+            val trimmed = line.trim()
+            trimmed.startsWith("#EXT-X-MEDIA:", true) && isAudioType(trimmed) &&
+                attributesOf(trimmed).let { attrs ->
+                    val declared = attrs["LANGUAGE"]
+                    (declared.isNullOrBlank() || ManifestKit.isUndeterminedLanguage(declared)) &&
+                        languageOf(attrs) != null
+                }
+        }
+
     internal fun declaredLanguages(master: String): List<String> {
         val out = LinkedHashSet<String>()
         for (line in ManifestKit.normalizeHls(master).lineSequence()) {
             val trimmed = line.trim()
-            if (!trimmed.startsWith("#EXT-X-MEDIA:", true) ||
-                (!trimmed.contains("TYPE=AUDIO", true) && !trimmed.contains("""TYPE="AUDIO"""", true))
-            ) continue
+            if (!trimmed.startsWith("#EXT-X-MEDIA:", true) || !isAudioType(trimmed)) continue
             languageOf(attributesOf(trimmed))?.let { out += it }
         }
         return out.toList()
@@ -64,9 +75,7 @@ object ManifestLanguageProxy {
         for (rawLine in ManifestKit.normalizeHls(master).lineSequence()) {
             val line = rawLine.trimEnd('\r')
             val trimmed = line.trim()
-            if (trimmed.startsWith("#EXT-X-MEDIA:", true) &&
-                (trimmed.contains("TYPE=AUDIO", true) || trimmed.contains("""TYPE="AUDIO"""", true))
-            ) {
+            if (trimmed.startsWith("#EXT-X-MEDIA:", true) && isAudioType(trimmed)) {
                 val attrs = attributesOf(trimmed)
                 val resolved = languageOf(attrs)
                 if (onlyLanguage != null) {
@@ -95,6 +104,9 @@ object ManifestLanguageProxy {
         }
         return if (declared > 0) rebuilt.joinToString("\n") else null
     }
+
+    private fun isAudioType(line: String): Boolean =
+        line.contains("TYPE=AUDIO", true) || line.contains("""TYPE="AUDIO"""", true)
 
     private fun attributesOf(line: String): Map<String, String> =
         ATTR.findAll(line).associate { m ->

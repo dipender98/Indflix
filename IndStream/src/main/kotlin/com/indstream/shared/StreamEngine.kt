@@ -297,6 +297,7 @@ object StreamEngine {
         val floorDroppedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
         val emittedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
         val emittedQualityKeys = HashSet<String>()
+        val emittedContent = HashSet<String>()
         val emitMutex = kotlinx.coroutines.sync.Mutex()
 
         suspend fun tryEmit(r: ResolvedEmit) {
@@ -331,12 +332,19 @@ object StreamEngine {
                     else -> r.tagLabel
                 }
                 run emitOne@ {
-                    // Multi-audio masters fail on several CDNs when the player fetches them directly, so
-                    // serve them from loopback with absolute URIs and keep one link per stream.
-                    val playUrl = if (languages.size > 1) {
-                        master?.let { ManifestLanguageProxy.urlFor(it, raw.url) } ?: raw.url
+                    // Play direct whenever the player can render the master; the loopback rewrite is
+                    // only needed for audio groups that declare no LANGUAGE (no track to select).
+                    val playUrl = if (master != null && ManifestLanguageProxy.needsLanguageRewrite(master)) {
+                        ManifestLanguageProxy.urlFor(master, raw.url) ?: raw.url
                     } else raw.url
-                    val qualityKey = quality.takeIf { it > 0 }?.let { "${raw.serverName}|$it|$audioTag" }
+                    // Two embed routes can hand out the same CDN file with different tokens.
+                    if (!emittedContent.add(raw.url.substringBefore('?').substringBefore('#'))) return@emitOne
+                    // Same CDN at the same height with the same audio is the same choice for the
+                    // viewer, whichever embed route or rotating subdomain produced it.
+                    val qualityKey = quality.takeIf { it > 0 }?.let {
+                        val host = FileHostKit.hostOf(raw.url).split('.').takeLast(2).joinToString(".")
+                        "$host|$it|$audioTag"
+                    }
                     if (qualityKey != null &&
                         (!emittedQualityKeys.add(qualityKey) || !guard.qualities.add(qualityKey))
                     ) return@emitOne
