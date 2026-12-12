@@ -239,6 +239,10 @@ object MultiMoviesResolver : ProviderResolver {
                 .trim().replace("&amp;", "&")
             if (src.startsWith("http") && MULTIMOVIES_EMBED_RE.containsMatchIn(src)) out[src] = Unit
         }
+        doc.select("[data-url]").forEach { chip ->
+            val src = chip.attr("data-url").trim().replace("&amp;", "&")
+            if (src.startsWith("http") && MULTIMOVIES_EMBED_RE.containsMatchIn(src)) out[src] = Unit
+        }
         Regex("""https?://[^\s"'<>\\]+""").findAll(text).forEach { m ->
             val url = m.value.trimEnd('"', '\'', ',', ';').replace("&amp;", "&")
             if (url.startsWith("http") && MULTIMOVIES_EMBED_RE.containsMatchIn(url)) out[url] = Unit
@@ -281,8 +285,8 @@ object MultiMoviesResolver : ProviderResolver {
         url.contains("vidrift.net", ignoreCase = true) -> "vidrift"
         url.contains("vidbolt.xyz", ignoreCase = true) -> "vidbolt"
         url.contains("vidout.pages.dev", ignoreCase = true) -> "vidout"
-        url.contains("iqsmartgames", ignoreCase = true) ||
-            url.contains("streams.iqsmartgames.com", ignoreCase = true) -> "gdmirror"
+        url.contains("theneozen", ignoreCase = true) ||
+            url.contains("iqsmartgames", ignoreCase = true) -> "gdmirror"
         url.contains("modiplay", ignoreCase = true) -> "cineverse"
         else -> null
     }
@@ -491,6 +495,9 @@ object MultiMoviesResolver : ProviderResolver {
     private const val EMBED_BUDGET_MS = 7_000L
 
     private val PLACEHOLDER_URL = Regex("""\{\w+\}|api_key=\.\.\.$""")
-    private val MULTIMOVIES_EMBED_RE =
-        Regex("""(?i)(vidrift|vidbolt|vidout|modiplay|iqsmartgames|2embed|vidsrc|streamtape|filemoon|mixdrop|upcloud|streamwish|dood|moviesnexus)""")
+    private val MULTIMOVIES_EMBED_RE = Regex(
+        """(?i)(vidrift|vidbolt|vidout|modiplay|theneozen|iqsmartgames|hdplay4u|streamvaultsrc|cinesrc|""" +
+            """filmu|vsembed|vidnest|vidfast|vidup|ythd|vidrock|vidlink|insertunit|2embed|vidsrc|""" +
+            """streamtape|filemoon|mixdrop|upcloud|streamwish|dood|moviesnexus)""",
+    )
 }
