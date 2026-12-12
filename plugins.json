@@ -2,7 +2,7 @@
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/IndStream.cs3",
         "status": 1,
-        "version": 146,
+        "version": 147,
         "name": "IndStream",
         "internalName": "IndStream",
         "authors": [
@@ -19,7 +19,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-dd03ef956ed2ad961a015dbe743a683689b1d2127d6ba8cb5c3dbf7eb2d4f1af"
+        "fileHash": "sha256-d089d620d2ab26dca1c7a14241efc701e0207ecab6fdcae0aefa748388c3ad17"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Vegamovies.cs3",
@@ -40,6 +40,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-ce997bde92ccc9d3ea3d5aa19afbe1cba94b75510af8b11964c4757fcb566f34"
+        "fileHash": "sha256-2cd16a612969e3f51bd74ddb2331384dc0b93cd7ef4ad604447cfdff14a86eb0"
     }
 ]
