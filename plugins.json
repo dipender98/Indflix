@@ -2,14 +2,14 @@
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/IndStream.cs3",
         "status": 1,
-        "version": 139,
+        "version": 143,
         "name": "IndStream",
         "internalName": "IndStream",
         "authors": [
             "Indflix"
         ],
         "description": "Federated embed-server resolver keyed by TMDB/IMDB id. Races dozens of independent HLS/DASH servers, picks the fastest CDN per title, and exposes multi-language audio + per-quality links.",
-        "fileSize": 518674,
+        "fileSize": 524378,
         "repositoryUrl": "https://github.com/dipender98/Indflix",
         "language": "hi",
         "tvTypes": [
@@ -19,7 +19,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/IndStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-0691be9372aeb0418267f6a02d4a2bca08811ea9df3384bff814b4801ac762f4"
+        "fileHash": "sha256-8b977bdb9be2ba6b274709c6e4d506a2e8cb4f61f1c59438f455bb6bc138be0e"
     },
     {
         "url": "https://raw.githubusercontent.com/dipender98/Indflix/builds/Vegamovies.cs3",
@@ -40,6 +40,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/dipender98/Indflix/main/Vegamovies/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-62ac9e223a1fbdd5bbae52445dc886142fe7f1bf185a1776b05b4b2631a95163"
+        "fileHash": "sha256-d3f5ed853dbdb1849f205fed3d85da68c0b43541ab566d4879f9c12241c6816e"
     }
 ]
