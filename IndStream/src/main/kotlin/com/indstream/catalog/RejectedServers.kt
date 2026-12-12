@@ -132,6 +132,9 @@ object RejectedServers {
         RejectedServer("movies4u", "Movies4u", "removed-dead",
             "Search endpoint returns a search-engine results page instead of JSON hits; no search hits; 0 streams on fresh live probes. Removed; re-add only with a working search/API.",
             "lookup.php returns a non-JSON results page; no search hits x2; 2026-12-02 sweep", "2026-12-02-sweep"),
+        RejectedServer("mkvbase", "Mkvbase", "not-reachable",
+            "Link-vault search is Cloudflare-gated: session priming returns a challenge/403 on plain requests, so signed search never runs without a solver-issued clearance cookie. Removed in v144; re-add only with a verified solver path.",
+            "403/challenge on /api/links priming", "v144"),
     )
 
     val ids: Set<String> = all.map { it.id }.toSet()
