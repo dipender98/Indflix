@@ -1,0 +1,65 @@
+package Test
+
+import com.indstream.util.GatewayKit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class GdflixChainTest {
+
+    @Test
+    fun gdflixMirrorLinks_collectsMirrorHostsAndRewritesPixeldrain() {
+        val html = "<html><body>" +
+            "<a href=\"https://busycdn.instadl.rest/abc123?bytes=100\">Instant DL</a>" +
+            "<a href=\"https://pixeldrain.dev/u/qHsbvnJw\">Pixeldrain</a>" +
+            "<a href=\"https://speed-dl.mxgserver.workers.dev/hashxx/Film.2026.720p.Hindi.mkv\">Workers</a>" +
+            "<a href=\"https://example.com/not-a-mirror.mp4\">Plain Mp4</a>" +
+            "</body></html>"
+        val out = GatewayKit.gdflixMirrorLinks(html, "https://new11.gdflix.io/file/abc")
+        assertEquals(
+            listOf(
+                "https://busycdn.instadl.rest/abc123?bytes=100",
+                "https://pixeldrain.dev/api/file/qHsbvnJw",
+                "https://speed-dl.mxgserver.workers.dev/hashxx/Film.2026.720p.Hindi.mkv",
+                "https://example.com/not-a-mirror.mp4",
+            ),
+            out,
+        )
+    }
+
+    @Test
+    fun gdflixMirrorLinks_skipsNoiseAndDuplicates() {
+        val html = "<html><body>" +
+            "<a href=\"https://gdflix.io/login\">Login</a>" +
+            "<a href=\"https://t.me/somechannel\">Telegram</a>" +
+            "<a href=\"https://gdflix.io/tg/go?id=1\">TG</a>" +
+            "<a href=\"https://busycdn.instadl.rest/show.zip\">Zip</a>" +
+            "<a href=\"https://example.com/about\">About</a>" +
+            "<a href=\"https://busycdn.instadl.rest/abc123?bytes=100\">Instant DL</a>" +
+            "<a href=\"https://busycdn.instadl.rest/abc123?bytes=100\">Instant DL Again</a>" +
+            "</body></html>"
+        val out = GatewayKit.gdflixMirrorLinks(html, "https://new11.gdflix.io/file/abc")
+        assertEquals(listOf("https://busycdn.instadl.rest/abc123?bytes=100"), out)
+    }
+
+    @Test
+    fun gdflixMirrorLinks_googleVideoWinsOverMirrors() {
+        val direct = "https://video-downloads.googleusercontent.com/dl-token-123"
+        val html = "<html><body>" +
+            "<a href=\"https://busycdn.instadl.rest/abc123?bytes=100\">Instant DL</a>" +
+            "<a href=\"$direct\">Direct</a>" +
+            "</body></html>"
+        val out = GatewayKit.gdflixMirrorLinks(html, "https://new11.gdflix.io/file/abc")
+        assertEquals(listOf(direct), out)
+    }
+
+    @Test
+    fun gdflixMirrorLinks_readsGatewayFinalUrl() {
+        val out = GatewayKit.gdflixMirrorLinks(
+            "<html>no links</html>",
+            "https://gw.example/dl.php?link=https://cdn.example/files/Film.mkv?sig=y",
+        )
+        assertEquals(listOf("https://cdn.example/files/Film.mkv?sig=y"), out)
+        assertTrue(GatewayKit.gdflixMirrorLinks("", "https://new11.gdflix.io/file/abc").isEmpty())
+    }
+}

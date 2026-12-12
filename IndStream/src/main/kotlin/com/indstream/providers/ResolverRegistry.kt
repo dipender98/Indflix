@@ -9,6 +9,7 @@ import com.indstream.providers.fsl.FslResolver
 import com.indstream.providers.hdhub4u.HDHub4uResolver
 import com.indstream.providers.multimovies.MultiMoviesResolver
 import com.indstream.providers.hindmoviez.HindMoviezResolver
+import com.indstream.providers.mkvbase.MkvbaseResolver
 import com.indstream.providers.moviesdrive.MoviesDriveResolver
 import com.indstream.providers.sevenmovies.SevenMoviesResolver
 
@@ -74,6 +75,7 @@ object ResolverRegistry {
         register(HindMoviezResolver)
         register(HDHub4uResolver)
         register(MoviesDriveResolver)
+        register(MkvbaseResolver)
         register(SevenMoviesResolver)
         register(BollyflixResolver)
         register(MultiMoviesResolver)
