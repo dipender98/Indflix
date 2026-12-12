@@ -84,8 +84,8 @@ object ManifestLanguageProxy {
                 var next = absolutizeUris(line, baseUrl)
                 if (replaceable && resolved != null) {
                     next = setAttribute(next, "LANGUAGE", resolved)
-                    declared++
                 }
+                declared++
                 rebuilt += next
             } else if (trimmed.isEmpty() || trimmed.startsWith("#")) {
                 rebuilt += absolutizeUris(line, baseUrl)
