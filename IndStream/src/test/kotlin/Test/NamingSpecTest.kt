@@ -21,6 +21,12 @@ class NamingSpecTest {
     }
 
     @Test
+    fun hostLabel_ignoresLoopbackBridges() {
+        assertEquals("", LinkNaming.hostLabel("http://127.0.0.1:44979/6874747073.m3u8"))
+        assertEquals("", LinkNaming.hostLabel("http://localhost:1234/r/abc"))
+    }
+
+    @Test
     fun hostLabel_shortensKnownHosts() {
         assertEquals("pixeldrain", LinkNaming.hostLabel("https://pixeldrain.dev/api/file/AbC123"))
         assertEquals("hubcloud", LinkNaming.hostLabel("https://hubcloud.mov/drive/rglhteeruzfzz33"))

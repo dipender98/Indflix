@@ -322,17 +322,35 @@ object LinkNaming {
     )
 
     fun hostLabel(url: String?): String {
-        val host = HOST_RE.find(url.orEmpty())?.groupValues?.get(1) ?: return ""
+        val host = hostOf(url.orEmpty()) ?: return ""
         val h = host.removePrefix("www.").lowercase()
+        if (isLoopback(h)) return ""
         if ("googleusercontent" in h) return "gdrive"
         for (known in KNOWN_HOSTS) if (known in h) return known
         val parts = h.split('.')
         return if (parts.size >= 2) parts[parts.size - 2] else parts.firstOrNull().orEmpty()
     }
 
+    private fun hostOf(url: String): String? {
+        val authority = HOST_RE.find(url)?.groupValues?.get(1) ?: return null
+        if (authority.startsWith("[")) return authority.substringAfter('[').substringBefore(']')
+        return authority.substringBefore(':')
+    }
+
+    /** Bridge URLs point at the app's own loopback server; their host is never a useful label. */
+    private fun isLoopback(host: String): Boolean =
+        host == "localhost" || host.startsWith("127.") || host == "::1" || host == "[::1]" || host.endsWith(".localhost")
+
     fun qualityLabel(heights: Iterable<Int>): String {
         val max = heights.filter { it > 0 }.maxOrNull() ?: return ""
         return "${max}p"
+    }
+
+    /** Every rendition a manifest offers, highest first: "(1080p, 720p, 360p)". */
+    fun qualityRange(heights: Iterable<Int>): String {
+        val distinct = heights.filter { it > 0 }.distinct().sortedDescending()
+        if (distinct.isEmpty()) return ""
+        return distinct.joinToString(", ", prefix = "(", postfix = ")") { "${it}p" }
     }
 
     fun displayName(

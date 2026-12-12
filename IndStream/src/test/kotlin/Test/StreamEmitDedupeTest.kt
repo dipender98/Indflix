@@ -73,4 +73,76 @@ class StreamEmitDedupeTest {
         assertEquals(1, links.size)
         kotlin.test.assertTrue(links.single().name.contains("(1080p, 720p, 360p)"))
     }
+
+    @Test
+    fun multiAudioMasterWithDeclaredLanguagesPlaysDirect() = runBlocking {
+        val links = mutableListOf<ExtractorLink>()
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="hi",NAME="Hindi",DEFAULT=YES,URI="hi.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="ta",NAME="Tamil",DEFAULT=NO,URI="ta.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO="aac"
+            v1080.m3u8
+        """.trimIndent()
+        val raw = RawStream(
+            serverId = "multimovies",
+            serverName = "Multimovies StreamHG",
+            url = "https://example.com/master.m3u8",
+            isM3u8 = true,
+            qualityHint = 1080,
+            inlineManifest = master,
+        )
+
+        StreamEngine.emit(listOf(raw), { links += it }, "en", probeManifests = false)
+
+        val link = links.single()
+        assertEquals("https://example.com/master.m3u8", link.url)
+        kotlin.test.assertTrue(link.name.contains("Hindi"))
+        kotlin.test.assertTrue(link.name.contains("Tamil"))
+    }
+
+    @Test
+    fun multiAudioMasterWithoutLanguageFallsBackToLoopback() = runBlocking {
+        val links = mutableListOf<ExtractorLink>()
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Hindi",URI="hi.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Tamil",URI="ta.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO="aac"
+            v1080.m3u8
+        """.trimIndent()
+        val raw = RawStream(
+            serverId = "multimovies",
+            serverName = "Multimovies StreamHG",
+            url = "https://example.com/master.m3u8",
+            isM3u8 = true,
+            qualityHint = 1080,
+            inlineManifest = master,
+        )
+
+        StreamEngine.emit(listOf(raw), { links += it }, "en", probeManifests = false)
+
+        kotlin.test.assertTrue(links.single().url.startsWith("http://127.0.0.1:"), links.single().url)
+    }
+
+    @Test
+    fun sameCdnFileFromTwoEmbedRoutesIsEmittedOnce() = runBlocking {
+        val links = mutableListOf<ExtractorLink>()
+        val a = RawStream(
+            serverId = "multimovies",
+            serverName = "MultiMovies (streamhg)",
+            url = "https://cdn.test/hls2/01/12796/msuvfele4b3i_,l,n,h,.urlset/master.m3u8?t=one",
+            isM3u8 = true,
+            qualityHint = 1080,
+            inlineManifest = "#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nv.m3u8",
+        )
+        val b = a.copy(
+            serverName = "Multimovies StreamHG",
+            url = "https://cdn.test/hls2/01/12796/msuvfele4b3i_,l,n,h,.urlset/master.m3u8?t=two",
+        )
+
+        StreamEngine.emit(listOf(a, b), { links += it }, "en", probeManifests = false)
+
+        assertEquals(1, links.size)
+    }
 }

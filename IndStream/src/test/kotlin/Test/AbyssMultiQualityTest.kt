@@ -28,6 +28,32 @@ class AbyssMultiQualityTest {
         assertEquals(listOf(0), AbyssProxy.parseSources(SINGLE).map { it.height })
     }
 
+
+    @Test
+    fun rangeWindowsAreByteExactAcrossChunkBoundaries() {
+        val chunk = 0x200000L
+        val windows = AbyssProxy.windows(start = 0x1FF800L, end = 0x2007FFL, chunk = chunk)
+        assertEquals(listOf(0L, 1L), windows.map { it.index })
+        assertEquals(0x1FF800L, windows[0].offset)
+        assertEquals(0x800L, windows[0].count)
+        assertEquals(0L, windows[1].offset)
+        assertEquals(0x800L, windows[1].count)
+        assertEquals(0x1000L, windows.sumOf { it.count })
+    }
+
+    @Test
+    fun rangeWindowsClampToRequestedTail() {
+        val windows = AbyssProxy.windows(start = 0L, end = 0x2FFFL, chunk = 0x200000L)
+        assertEquals(1, windows.size)
+        assertEquals(0x3000L, windows[0].count)
+        assertEquals(0L, windows[0].offset)
+    }
+
+    @Test
+    fun rangeWindowsRejectEmptyWindow() {
+        assertEquals(emptyList(), AbyssProxy.windows(start = 10L, end = 9L, chunk = 0x200000L))
+    }
+
     private val SINGLE = """eyJzbHVnIjoiSXpwZ2ZOcHNnIiwibWQ1X2lkIjozMjgzNzQ5MCwidXNlcl9pZCI6NDE3OTI1LCJtZWRpYSI6IoWKXHUwMDE15I1R
 XHUwMDBlezY3pfpa+1x1MDAwM8XoZv77TlKcZSjV+ln0v8lcdTAwMGLDmlx1MDAxZegoxvy0XHUwMDAy6GiSM3mhTmA9tZUpgiGF
 X84rUNYwpFx1MDAxMok1PkGNXHUwMDAz79K1XHUwMDBlmkxcdTAwMTSK8eBcdTAwMTBR6rhRbjJcdTAwMDHRsM148Zj465hgXHUw

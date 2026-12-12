@@ -114,12 +114,15 @@ internal object AnimeKit {
         AnimeCard(href, title, movie)
     }.distinctBy { it.url }.toList()
 
-    internal fun pickAnimeCard(cards: List<AnimeCard>, title: String, year: Int?, movie: Boolean): AnimeCard? =
-        cards.filter { it.movie == movie }
-            .filter { TitleMatch.yearMatches(year, TitleMatch.parseYear(it.title)) }
+    internal fun pickAnimeCard(cards: List<AnimeCard>, title: String, year: Int?, movie: Boolean): AnimeCard? {
+        val typed = cards.filter { it.movie == movie }.ifEmpty { cards }
+        fun pick(withYear: Boolean): AnimeCard? = typed
+            .filter { !withYear || TitleMatch.yearMatches(year, TitleMatch.parseYear(it.title)) }
             .filter { animeTitleCovers(title, it.title) }
             .maxByOrNull { animeTitleScore(title, it.title) }
             ?.takeIf { animeTitleScore(title, it.title) >= 0.7 }
+        return pick(true) ?: pick(false)
+    }
 
     internal fun animePostId(html: String): String? =
         ANIME_POST_ATTR.find(html)?.groupValues?.get(1) ?: ANIME_LI_POST_ATTR.find(html)?.groupValues?.get(1)
@@ -307,7 +310,7 @@ internal object AnimeKit {
     internal suspend fun resolvePlayerApi(origin: String, playerId: String, referer: String): String? = try {
         val body = app.post(
             "$origin/player/index.php?data=$playerId&do=getVideo",
-            timeout = 15,
+            timeout = 20,
             headers = mapOf(
                 "User-Agent" to HttpKit.userAgent,
                 "X-Requested-With" to "XMLHttpRequest",

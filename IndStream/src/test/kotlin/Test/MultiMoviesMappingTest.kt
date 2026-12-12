@@ -41,6 +41,34 @@ class MultiMoviesMappingTest {
     }
 
     @Test
+    fun serverChipsBecomeEmbeds() {
+        val html = """
+            <div class="servers">
+              <button class="server-chip" data-url="https://streams.theneozen.com/embed/movie/tt26439764?key=abc"></button>
+              <button class="server-chip" data-url="https://hdplay4u.tv/watch/tt26439764?embed=1"></button>
+              <button class="server-chip" data-url="https://unknown-host.example/watch/1"></button>
+            </div>
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                "https://streams.theneozen.com/embed/movie/tt26439764?key=abc",
+                "https://hdplay4u.tv/watch/tt26439764?embed=1",
+            ),
+            MultiMoviesResolver.multimoviesEmbeds(html, "https://m1.multimovies.bar/movie/x-1"),
+        )
+    }
+
+    @Test
+    fun gdMirrorFollowsRotatedFrontDomain() {
+        assertEquals(
+            "gdmirror",
+            MultiMoviesResolver.multimoviesEmbedProvider(
+                "https://streams.theneozen.com/embed/movie/tt26439764?key=e11a",
+            ),
+        )
+    }
+
+    @Test
     fun vidoutBodyFindsNestedMediaUrls() {
         val body = """{"sources":{"a":{"file":"https://cdn.example/a.m3u8?token=1"},"b":"not a url"}}"""
         assertEquals(listOf("https://cdn.example/a.m3u8?token=1"), MultiMoviesResolver.vidoutUrls(body))

@@ -297,6 +297,7 @@ object StreamEngine {
         val floorDroppedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
         val emittedByServer = java.util.concurrent.ConcurrentHashMap<String, Int>()
         val emittedQualityKeys = HashSet<String>()
+        val emittedContent = HashSet<String>()
         val emitMutex = kotlinx.coroutines.sync.Mutex()
 
         suspend fun tryEmit(r: ResolvedEmit) {
@@ -325,22 +326,29 @@ object StreamEngine {
                 val languages = r.audioLanguages.ifEmpty {
                     master?.let { ManifestLanguageProxy.declaredLanguages(it) }.orEmpty()
                 }
-                val variants = if (languages.size > 1) {
-                    languages.map { lang ->
-                        lang to (master?.let { ManifestLanguageProxy.urlFor(it, raw.url, lang) } ?: raw.url)
-                    }
-                } else {
-                    listOf("" to raw.url)
+                val audioTag = when {
+                    languages.size == 1 -> languages.first()
+                    languages.size > 1 -> languages.joinToString(", ")
+                    else -> r.tagLabel
                 }
-                val playUrls = HashSet<String>()
-                variants.forEach { (lang, playUrl) ->
-                    if (!playUrls.add(playUrl)) return@forEach
-                    val audioTag = lang.ifBlank { r.tagLabel }
-                    val qualityKey = quality.takeIf { it > 0 }?.let { "${raw.serverName}|$it|$audioTag" }
+                run emitOne@ {
+                    // Play direct whenever the player can render the master; the loopback rewrite is
+                    // only needed for audio groups that declare no LANGUAGE (no track to select).
+                    val playUrl = if (master != null && ManifestLanguageProxy.needsLanguageRewrite(master)) {
+                        ManifestLanguageProxy.urlFor(master, raw.url) ?: raw.url
+                    } else raw.url
+                    // Two embed routes can hand out the same CDN file with different tokens.
+                    if (!emittedContent.add(raw.url.substringBefore('?').substringBefore('#'))) return@emitOne
+                    // Same CDN at the same height with the same audio is the same choice for the
+                    // viewer, whichever embed route or rotating subdomain produced it.
+                    val qualityKey = quality.takeIf { it > 0 }?.let {
+                        val host = FileHostKit.hostOf(raw.url).split('.').takeLast(2).joinToString(".")
+                        "$host|$it|$audioTag"
+                    }
                     if (qualityKey != null &&
                         (!emittedQualityKeys.add(qualityKey) || !guard.qualities.add(qualityKey))
-                    ) return@forEach
-                    if (!emitted.add(playUrl) || !guard.urls.add(playUrl)) return@forEach
+                    ) return@emitOne
+                    if (!emitted.add(playUrl) || !guard.urls.add(playUrl)) return@emitOne
                     val label = LinkNaming.displayName(
                         serverName = raw.serverName,
                         audioLabel = audioTag,
@@ -348,6 +356,7 @@ object StreamEngine {
                         mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
                         originalLang = originalLang,
                         hostLabel = LinkNaming.hostLabel(playUrl),
+                        qualityLabel = LinkNaming.qualityRange(r.qualityHeights),
                     )
                     val sourceLabel = LinkNaming.priorityName(
                         serverName = raw.serverName,
@@ -362,7 +371,8 @@ object StreamEngine {
                         LocalStreamBridge.register(playUrl, linkHeaders, isAdaptive, raw.obfuscationKey) ?: playUrl
                     } else playUrl
                     onLink(newExtractorLink(
-                        source = sourceLabel, name = label,
+                        source = sourceLabel,
+                        name = label,
                         url = bridged, type = linkType,
                     ) {
                         referer = PlaybackHeaders.header(linkHeaders, "Referer").orEmpty()
