@@ -28,10 +28,13 @@ object GdMirrorResolver : ProviderResolver {
     override val missMessage = "gd mirror returned no streams (soft miss, no breaker trip)"
 
     private object GdMirrorVars {
-        const val API = "https://streams.iqsmartgames.com"
-        const val PLAYER = "https://pro.iqsmartgames.com"
+        const val API = "https://streams.theneozen.com"
+        const val PLAYER = "https://pro.theneozen.com"
         const val KEY = "e11a7debaaa4f5d25b671706ffe4d2acb56efbd4"
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+
+        /** The embed network rotates its front domains; the page itself names the live api/player hosts. */
+        val EMBED_HOSTS = listOf(API, "https://streams.iqsmartgames.com")
     }
 
     private data class GdMirrorEmbed(
@@ -72,6 +75,8 @@ object GdMirrorResolver : ProviderResolver {
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .firstOrNull { !isImageSegment(it) }
 
+    private const val PROBE_TIMEOUT_MS = 6_000L
+
     private data class GdProbe(
         val url: String,
         val master: String,
@@ -84,12 +89,12 @@ object GdMirrorResolver : ProviderResolver {
     private suspend fun gdMirrorProbe(url: String, headers: Map<String, String>): GdProbe? {
         val started = System.currentTimeMillis()
         val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
-        val master = fetchText(url, referer, 4, headers) ?: return null
+        val master = fetchText(url, referer, 6, headers) ?: return null
         if (!master.contains("#EXTM3U", ignoreCase = true)) return null
         val first = gdMirrorFirstPlaylistUri(master) ?: return null
         var mediaUrl = gdMirrorAbsolute(url, first)
         if (gdMirrorLooksManifest(mediaUrl)) {
-            val child = fetchText(mediaUrl, referer, 4, headers) ?: return null
+            val child = fetchText(mediaUrl, referer, 6, headers) ?: return null
             val segment = gdMirrorFirstVideoUri(child) ?: return null
             mediaUrl = gdMirrorAbsolute(mediaUrl, segment)
         }
@@ -104,9 +109,9 @@ object GdMirrorResolver : ProviderResolver {
             put("Range", "bytes=0-1023")
             putIfAbsent("Accept-Encoding", "identity")
         }
-        val result = withTimeoutOrNull(4_000L) {
+        val result = withTimeoutOrNull(PROBE_TIMEOUT_MS) {
             catching {
-                val response = app.get(url, timeout = 4, headers = probeHeaders)
+                val response = app.get(url, timeout = 6, headers = probeHeaders)
                 val type = response.headers["Content-Type"].orEmpty().lowercase()
                 response.code in 200..299 &&
                     !type.startsWith("image/") &&
@@ -292,15 +297,25 @@ object GdMirrorResolver : ProviderResolver {
         val episode = ctx.episode
         if (type != "movie" && (season <= 0 || episode <= 0)) return@coroutineScope emptyList()
         val id = if (type == "movie" && !imdbId.isNullOrBlank()) imdbId else tmdbId.toString()
-        val pageUrl = if (type == "movie") {
-            "${GdMirrorVars.API}/embed/movie/$id?key=${GdMirrorVars.KEY}#"
-        } else {
-            "${GdMirrorVars.API}/embed/tv/$tmdbId/$season/$episode?key=${GdMirrorVars.KEY}#"
-        }
         val headers = mapOf("User-Agent" to GdMirrorVars.UA, "Accept" to "text/html,*/*")
-        val html = fetchText(pageUrl, spec.referer, 12, headers) ?: return@coroutineScope emptyList()
+        var pageUrl = ""
+        var html: String? = null
+        for (host in GdMirrorVars.EMBED_HOSTS) {
+            val candidate = if (type == "movie") {
+                "$host/embed/movie/$id?key=${GdMirrorVars.KEY}#"
+            } else {
+                "$host/embed/tv/$tmdbId/$season/$episode?key=${GdMirrorVars.KEY}#"
+            }
+            val page = fetchText(candidate, "$host/", 12, headers)
+            if (!page.isNullOrBlank()) {
+                pageUrl = candidate
+                html = page
+                break
+            }
+        }
+        val page = html ?: return@coroutineScope emptyList()
         val embed = gdMirrorParseEmbed(pageUrl) ?: return@coroutineScope emptyList()
-        val vars = gdMirrorParseVars(html, embed)
+        val vars = gdMirrorParseVars(page, embed)
         val json = fetchText(
             gdMirrorApiUrl(vars),
             embed.pageUrl,
