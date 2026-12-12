@@ -127,6 +127,33 @@ class MultiMoviesMappingTest {
     }
 
     @Test
+    fun modiplayDownloadLinksBecomeEmbedLinks() {
+        val html = """
+            <a href="https://translate.google.com/website?sl=auto&tl=en&hl=en&u=https://minochinos.com/download/l09u7nol5mc6">EarnVids</a>
+            <a href="https://translate.google.com/website?sl=auto&tl=en&hl=en&u=https://hanerix.com/f/3urjc88we8t0">StreamHG</a>
+            <a href="https://translate.google.com/website?sl=auto&tl=en&hl=en&u=https://vsembed.com/28s9">vsembed</a>
+            <a href="https://hanerix.com/d/abcd1234">StreamHG d-link</a>
+            <a href="https://vidara.to/e/TXkwG5YqL55I7">vidara</a>
+            <a href="https://bysetayico.com/e/51i4dv9ad9kh">Byse</a>
+            <a href="https://multimovies.rpmhub.site/#tpjzvn&dl=1">maintenance host</a>
+            <a href="https://server1.uns.bio/#homzbe&dl=1">maintenance host</a>
+        """.trimIndent()
+        val links = LinkedHashSet<String>()
+        MultiMoviesResolver.collectCineverseLinks(html, links)
+        assertEquals(
+            setOf(
+                "https://minochinos.com/embed/l09u7nol5mc6",
+                "https://hanerix.com/e/3urjc88we8t0",
+                "https://vsembed.com/28s9",
+                "https://hanerix.com/e/abcd1234",
+                "https://vidara.to/e/TXkwG5YqL55I7",
+                "https://bysetayico.com/e/51i4dv9ad9kh",
+            ),
+            links,
+        )
+    }
+
+    @Test
     fun searchQueriesNarrowLongSubtitledTitles() {
         assertEquals(
             listOf("Kantara - A Legend: Chapter 1", "Kantara", "Kantara - A Legend"),

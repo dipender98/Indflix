@@ -3,6 +3,7 @@ package com.indstream.providers.gdmirror
 import com.indstream.util.ManifestKit
 import com.indstream.shared.RawStream
 import com.indstream.util.catching
+import com.indstream.providers.modiplay.ModiplayKit
 import com.indstream.util.fetchText
 import com.indstream.util.gdMirrorAdMarker
 import com.indstream.util.isImageSegment
@@ -289,6 +290,24 @@ object GdMirrorResolver : ProviderResolver {
     }
 
     override suspend fun resolve(ctx: ResolveContext): List<RawStream> = coroutineScope {
+        // Two independent routes: the theneozen embed API and the modiplay download index, which
+        // lists the same file hosts under their download URLs.
+        val embedRoute = async { resolveEmbedNetwork(ctx) }
+        val downloadRoute = async { resolveModiplay(ctx) }
+        (embedRoute.await() + downloadRoute.await()).distinctBy { it.url.substringBefore('?') }
+    }
+
+    private suspend fun resolveModiplay(ctx: ResolveContext): List<RawStream> {
+        if (ctx.type != "movie" && (ctx.season <= 0 || ctx.episode <= 0)) return emptyList()
+        val (title, year) = ModiplayKit.titleYear(ctx.tmdbId, ctx.type) ?: return emptyList()
+        return catching {
+            val pages = ModiplayKit.downloadPages(title, year, ctx.type, ctx.season, ctx.episode)
+            val links = ModiplayKit.collectFromPages(pages)
+            if (links.isEmpty()) emptyList() else ModiplayKit.resolve(ctx.spec, links, title)
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun resolveEmbedNetwork(ctx: ResolveContext): List<RawStream> = coroutineScope {
         val spec = ctx.spec
         val tmdbId = ctx.tmdbId
         val imdbId = ctx.imdbId
