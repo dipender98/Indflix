@@ -346,13 +346,6 @@ object LinkNaming {
         return "${max}p"
     }
 
-    /** Every rendition a manifest offers, highest first: "(1080p, 720p, 360p)". */
-    fun qualityRange(heights: Iterable<Int>): String {
-        val distinct = heights.filter { it > 0 }.distinct().sortedDescending()
-        if (distinct.isEmpty()) return ""
-        return distinct.joinToString(", ", prefix = "(", postfix = ")") { "${it}p" }
-    }
-
     fun displayName(
         serverName: String,
         audioLabel: String? = "",

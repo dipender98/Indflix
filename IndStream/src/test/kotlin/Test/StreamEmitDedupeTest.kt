@@ -43,7 +43,7 @@ class StreamEmitDedupeTest {
     }
 
     @Test
-    fun multiQualitySourceListsAvailableHeights() = runBlocking {
+    fun multiQualitySourceShowsSingleParsedQuality() = runBlocking {
         val links = mutableListOf<ExtractorLink>()
         val master = """
             #EXTM3U
@@ -71,7 +71,9 @@ class StreamEmitDedupeTest {
         )
 
         assertEquals(1, links.size)
-        kotlin.test.assertTrue(links.single().name.contains("(1080p, 720p, 360p)"))
+        assertEquals(1080, links.single().quality)
+        kotlin.test.assertFalse(links.single().name.contains("720p"))
+        kotlin.test.assertFalse(links.single().name.contains("360p"))
     }
 
     @Test

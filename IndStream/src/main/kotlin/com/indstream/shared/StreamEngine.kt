@@ -356,7 +356,7 @@ object StreamEngine {
                         mediaLabel = raw.mediaLabel.takeIf { it.isNotBlank() },
                         originalLang = originalLang,
                         hostLabel = LinkNaming.hostLabel(playUrl),
-                        qualityLabel = LinkNaming.qualityRange(r.qualityHeights),
+                        qualityLabel = if (quality > 0) null else LinkNaming.qualityLabel(r.qualityHeights),
                     )
                     val sourceLabel = LinkNaming.priorityName(
                         serverName = raw.serverName,
