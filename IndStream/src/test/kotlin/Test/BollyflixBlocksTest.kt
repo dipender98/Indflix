@@ -43,6 +43,34 @@ class BollyflixBlocksTest {
     }
 
     @Test
+    fun qualityBlocks_picksFxlinksButtons() {
+        val html = """
+            <h5>Series (Season 1) Hindi 720p [350MB/E]</h5>
+            <p><a href="https://fxlinks.fit/elinks/dex29164/">Download Links</a></p>
+        """.trimIndent()
+        val blocks = BollyflixResolver.qualityBlocks(html, "https://site.test/post/")
+        assertEquals(1, blocks.size)
+        assertEquals(listOf("https://fxlinks.fit/elinks/dex29164/"), blocks[0].second)
+    }
+
+    @Test
+    fun episodeTaggedFiles_keepsOnlyRequestedEpisode() {
+        val files = listOf(
+            "u1" to "Episode 01",
+            "u2" to "Episode 02",
+            "u3" to "Season Zip",
+            "u4" to "Instant DL [10GBPS]",
+        )
+        assertEquals(
+            listOf("u1" to "Episode 01"),
+            BollyflixResolver.episodeTaggedFiles(files, "tv", 1, 1),
+        )
+        assertEquals(files, BollyflixResolver.episodeTaggedFiles(files, "movie", 0, 0))
+        val untagged = listOf("u1" to "Instant DL [10GBPS]")
+        assertEquals(untagged, BollyflixResolver.episodeTaggedFiles(untagged, "tv", 1, 1))
+    }
+
+    @Test
     fun qualityBlocks_resolvesRelativeLinksAndSkipsArchives() {
         val html = """
             <h3>Series S01E01 1080p [2.1GB]</h3>

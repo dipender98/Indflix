@@ -122,6 +122,27 @@ class MoviesDriveTest {
     }
 
     @Test
+    fun rankedHits_exactYearRanksFirst() {
+        val hits = listOf(
+            "https://site.test/raat-jawan-hai-season-1-2024/" to
+                "Download Raat Jawan Hai – Season 1 (2024) Complete Hindi WEB Series 480p | 720p | 1080p WEB-DL",
+            "https://site.test/jawan-2023/" to
+                "Download Jawan – Netflix (2023) Hindi ORG. DD5.1 [Extended Version] 480p [450MB] | 720p [1.5GB] | 1080p [3GB] |2160p 4k [20GB]WEB-DL",
+        )
+        val ranked = GatewayKit.rankedHits(hits, "Jawan", "2023")
+        assertEquals("https://site.test/jawan-2023/", ranked.first())
+    }
+
+    @Test
+    fun seasonRangeOf_parsesRanges() {
+        assertEquals(1..8, MoviesDriveResolver.seasonRangeOf("Show (Season 01 – 08) Hindi"))
+        assertEquals(3..3, MoviesDriveResolver.seasonRangeOf("Show Season 3 Hindi 720p"))
+        assertEquals(1..5, MoviesDriveResolver.seasonRangeOf("Show Season 1-5 Dual Audio"))
+        assertNull(MoviesDriveResolver.seasonRangeOf("Show (2024) Hindi 720p"))
+        assertNull(MoviesDriveResolver.seasonRangeOf("Show S01 Hindi 720p"))
+    }
+
+    @Test
     fun qualityText_and_fileNameMatches() {
         assertEquals("720p", GatewayKit.qualityText("720p 10Bit HEVC [1GB]"))
         assertEquals("4K", GatewayKit.qualityText("4K [2160p SDR]"))

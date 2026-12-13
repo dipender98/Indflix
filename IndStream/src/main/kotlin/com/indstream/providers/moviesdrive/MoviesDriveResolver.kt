@@ -1,5 +1,6 @@
 package com.indstream.providers.moviesdrive
 
+import com.indstream.Config
 import com.indstream.shared.CleanMissException
 import com.indstream.Domains
 import com.indstream.shared.RawStream
@@ -8,8 +9,12 @@ import com.indstream.catalog.TitleMatch
 import com.indstream.util.GatewayKit
 import com.indstream.util.catching
 import com.indstream.util.fetchText
+import com.indstream.util.htmlLooksLikeChallenge
 import com.indstream.providers.ProviderResolver
 import com.indstream.providers.ResolveContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 object MoviesDriveResolver : ProviderResolver {
     override val id = "moviesdrive"
@@ -26,10 +31,23 @@ object MoviesDriveResolver : ProviderResolver {
         val episode = ctx.episode
         val (title, year) = GatewayKit.titleYear(tmdbId, type)
         fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-        val base = Domains.base("moviesdrive") ?: "https://new2.moviesdrive.cyou"
-        val search = fetchText("$base/search/${enc(title)}/", base)
-            ?: throw CleanMissException("no search answer")
-        val posts = GatewayKit.rankedHits(GatewayKit.posterHits(search, base), title, year)
+        val cacheKey = "$FAMILY|$tmdbId|$type"
+        val cachedBase = GatewayKit.cachedSearchBase(FAMILY).orEmpty()
+        val cachedHits = if (cachedBase.isNotBlank()) GatewayKit.cachedSearchHits(cacheKey).orEmpty() else emptyList()
+        val (base, allHits) = if (cachedHits.isNotEmpty()) {
+            cachedBase to cachedHits
+        } else {
+            val (foundBase, search) = searchSite(title, year, enc(title))
+                ?: throw CleanMissException("no search answer")
+            val hits = GatewayKit.posterHits(search, foundBase)
+            GatewayKit.rememberSearchBase(FAMILY, foundBase)
+            GatewayKit.rememberSearchHits(cacheKey, hits)
+            foundBase to hits
+        }
+        val eligible = if (type == "tv" && season > 0) {
+            allHits.filter { val range = seasonRangeOf(it.second); range == null || season in range }
+        } else allHits
+        val posts = GatewayKit.rankedHits(eligible, title, year, limit = 4)
         if (posts.isEmpty()) throw CleanMissException("no match")
         val episodeTag = if (type == "tv" && season > 0 && episode > 0) {
             "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
@@ -43,16 +61,20 @@ object MoviesDriveResolver : ProviderResolver {
             val links = GatewayKit.episodeOrSeason(
                 GatewayKit.headingAnchorHits(post, postUrl, Regex("""mdrive\.lol/archive|search-recover""", RegexOption.IGNORE_CASE)),
                 { "${it.second} ${it.first}" }, type, season, episode,
-            ).take(6)
+            ).filter { !belowFloor(it.second) }
             val language = GatewayKit.releaseLanguageOf(post)
-            for ((href, label) in links) {
-                if (archiveRe.containsMatchIn(href)) {
-                    val archive = fetchText(href, postUrl) ?: continue
-                    val hosts = GatewayKit.fileHostLinks(archive, href)
-                    out += GatewayKit.hostStreams(spec, hosts, label, href, language, GatewayKit.normalizeSizeToken(label))
-                    if (out.isNotEmpty()) return out.distinctBy { it.url }
-                    continue
-                }
+            val archiveLinks = links.filter { archiveRe.containsMatchIn(it.first) }
+                .sortedByDescending { GatewayKit.releaseHeightOf(it.second) }
+                .take(3)
+            for ((href, label) in archiveLinks) {
+                val archive = fetchText(href, postUrl) ?: continue
+                val hosts = GatewayKit.fileHostLinks(archive, href)
+                out += GatewayKit.hostStreams(spec, hosts, label, href, language, GatewayKit.normalizeSizeToken(label))
+                if (floorPassed(out).size >= 6) break
+            }
+            val archiveReady = floorPassed(out)
+            if (archiveReady.isNotEmpty()) return archiveReady.distinctBy { it.url }
+            for ((href, label) in links.filter { !archiveRe.containsMatchIn(it.first) }.take(6)) {
                 val token = Regex("""from_ac=([^&]+)""").find(href)?.groupValues?.get(1) ?: continue
                 val apiBase = GatewayKit.ORIGIN.find(href)?.value
                     ?: Domains.base("hubcloud") ?: "https://hubcloud.ist"
@@ -77,6 +99,7 @@ object MoviesDriveResolver : ProviderResolver {
                         if (quality.isNotBlank() && fileQuality.isNotBlank() &&
                             GatewayKit.releaseHeightOf(quality) > 0 && GatewayKit.releaseHeightOf(fileQuality) != GatewayKit.releaseHeightOf(quality)
                         ) continue
+                        if (belowFloor(file)) continue
                         val url = hit.optString("url")
                         if (!url.startsWith("http")) continue
                         val hosts = GatewayKit.hubDriveFiles(url, postUrl).map { (u, q, fileLang) ->
@@ -91,11 +114,48 @@ object MoviesDriveResolver : ProviderResolver {
                     }
                     if (out.isNotEmpty()) break
                 }
-                if (out.isNotEmpty()) return out.distinctBy { it.url }
+                val ready = floorPassed(out)
+                if (ready.isNotEmpty()) return ready.distinctBy { it.url }
             }
         }
         throw CleanMissException("no file links")
     }
+
+    private suspend fun searchSite(title: String, year: String?, query: String): Pair<String, String>? {
+        val candidates = (listOfNotNull(
+            GatewayKit.cachedSearchBase(FAMILY),
+            Domains.base(FAMILY),
+        ) + SEED_BASES).distinct()
+        val probed = coroutineScope {
+            candidates.map { candidate ->
+                async { candidate to fetchText("$candidate/search/$query/", candidate, timeoutSec = 7) }
+            }.awaitAll()
+        }
+        var fallback: Pair<String, String>? = null
+        for ((candidate, html) in probed) {
+            if (html.isNullOrBlank() || htmlLooksLikeChallenge(html)) continue
+            if (fallback == null) fallback = candidate to html
+            val hits = GatewayKit.posterHits(html, candidate)
+            if (hits.isEmpty() || !html.contains("poster-card", ignoreCase = true)) continue
+            if (GatewayKit.rankedHits(hits, title, year, limit = 1).isEmpty()) continue
+            GatewayKit.rememberSearchBase(FAMILY, candidate)
+            return candidate to html
+        }
+        return fallback
+    }
+
+    internal fun seasonRangeOf(text: String): IntRange? {
+        val match = SEASON_RANGE_RE.find(text) ?: return null
+        val first = match.groupValues[1].toIntOrNull() ?: return null
+        val last = match.groupValues[2].toIntOrNull() ?: first
+        return first..last
+    }
+
+    private fun belowFloor(text: String): Boolean =
+        GatewayKit.releaseHeightOf(text).let { it in 1 until Config.MIN_HEIGHT }
+
+    private fun floorPassed(streams: List<RawStream>): List<RawStream> =
+        streams.filter { it.qualityHint <= 0 || it.qualityHint >= Config.MIN_HEIGHT }
 
     internal fun fileNameMatches(title: String, year: String?, file: String): Boolean {
         val normalized = TitleMatch.normalizeTitle(file)
@@ -105,4 +165,16 @@ object MoviesDriveResolver : ProviderResolver {
         val actual = TitleMatch.parseYear(file) ?: return true
         return TitleMatch.yearMatches(expected, actual, tolerance = 1)
     }
+
+    private const val FAMILY = "moviesdrive"
+
+    private val SEED_BASES = listOf(
+        "https://new6.moviesdrive.cyou",
+        "https://new5.moviesdrive.cyou",
+        "https://new4.moviesdrive.cyou",
+        "https://new3.moviesdrive.cyou",
+        "https://new2.moviesdrive.cyou",
+    )
+
+    private val SEASON_RANGE_RE = Regex("""(?i)\bseason\s*0*(\d{1,2})(?:\s*[-–—]\s*0*(\d{1,2}))?""")
 }

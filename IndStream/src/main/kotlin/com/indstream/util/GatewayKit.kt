@@ -137,7 +137,11 @@ internal object GatewayKit {
         val y = year?.toIntOrNull()
         return hits.map { it to TitleMatch.titleDistance(title, it.second) }
             .filter { (hit, _) -> TitleMatch.isRelevant(title, hit.second, y, TitleMatch.parseYear(hit.second)) }
-            .sortedByDescending { it.second }
+            .sortedWith(
+                compareByDescending<Pair<Pair<String, String>, Double>> { hit ->
+                    if (y != null && TitleMatch.parseYear(hit.first.second) == y) 1 else 0
+                }.thenByDescending { it.second }
+            )
             .map { it.first.first }
             .take(limit)
     }
@@ -504,7 +508,9 @@ internal object GatewayKit {
             }
             return out
         }
-        if (VIDEO_EXT.containsMatchIn(host) || DIRECT_FILE_HOST_RE.containsMatchIn(host)) {
+        if (VIDEO_EXT.containsMatchIn(host) || DIRECT_FILE_HOST_RE.containsMatchIn(host) ||
+            GOOGLE_VIDEO.containsMatchIn(host)
+        ) {
             val direct = unwrapFileRedirect(host, referer) ?: return out
             out += rawFile(spec, label.ifBlank { hostLabel }, direct, referer, hostLang, size)
             return out

@@ -38,8 +38,11 @@ object BollyflixResolver : ProviderResolver {
         val (base, hits) = search(title, tmdbId, type)
         if (base.isBlank() || hits.isEmpty()) throw CleanMissException("no search hits")
         val seasonPosts = if (type != "movie" && season > 0) {
-            hits.filter { GatewayKit.seasonPackMatches(it.second, season) }
-                .sortedBy { TitleMatch.titleDistance(title, it.second) }
+            hits.filter {
+                TitleMatch.isRelevant(
+                    title, it.second, year?.toIntOrNull(), TitleMatch.parseYear(it.second),
+                ) && GatewayKit.seasonPackMatches(it.second, season)
+            }.sortedByDescending { TitleMatch.titleDistance(title, it.second) }
                 .map { it.first }
         } else emptyList()
         val posts = (seasonPosts + GatewayKit.rankedPosts(hits, title, year)).distinct().take(MAX_POSTS)
@@ -123,7 +126,7 @@ object BollyflixResolver : ProviderResolver {
                 selected.map { (label, urls) ->
                     async {
                         gate.withPermit {
-                            val streams = blockStreams(spec, urls, label, postUrl)
+                            val streams = blockStreams(spec, urls, label, postUrl, type, season, episode)
                             if (streams.isNotEmpty()) collected.addAll(streams)
                         }
                     }
@@ -136,6 +139,21 @@ object BollyflixResolver : ProviderResolver {
             .takeIf { it.isNotEmpty() }
     }
 
+    /** Season-pack pages tag each file with its episode; keep only the requested one. */
+    internal fun episodeTaggedFiles(
+        files: List<Pair<String, String>>,
+        type: String,
+        season: Int,
+        episode: Int,
+    ): List<Pair<String, String>> {
+        if (type == "movie" || season <= 0 || episode <= 0) return files
+        val tagged = files.filter { EPISODE_TAG.containsMatchIn(it.second) }
+        if (tagged.isEmpty()) return files
+        return tagged.filter { GatewayKit.episodeMatches(it.second, season, episode) }
+    }
+
+    private val EPISODE_TAG = Regex("""(?i)(?:\b(?:episode|ep|e)\s*0?\d{1,2}\b|s\d{1,2}e\d{1,2})""")
+
     /** A known rendition below the floor is dropped after its network cost, so skip it before fetching. */
     private fun aboveFloor(label: String): Boolean {
         val height = GatewayKit.releaseHeightOf(label)
@@ -147,8 +165,11 @@ object BollyflixResolver : ProviderResolver {
         urls: List<String>,
         label: String,
         postUrl: String,
+        type: String,
+        season: Int,
+        episode: Int,
     ): List<RawStream> {
-        val files = expandEntries(urls, postUrl)
+        val files = episodeTaggedFiles(expandEntries(urls, postUrl), type, season, episode)
         if (files.isEmpty()) return emptyList()
         val language = GatewayKit.releaseLanguageOf(label)
             .ifBlank { LinkNaming.languageLabel(label, includeCodes = false) }
@@ -245,5 +266,5 @@ object BollyflixResolver : ProviderResolver {
     private val FALLBACK_BASES = listOf("https://new1.bollyflix.tours", "https://bollyflix.deal")
 
     private val BOLLY_GATEWAY_RE =
-        Regex("""(?i)(fastdlserver|gdflix|hubcloud|hubdrive|hubcdn|gdshine|pixeldrain|workers\.dev)""")
+        Regex("""(?i)(fastdlserver|gdflix|hubcloud|hubdrive|hubcdn|gdshine|pixeldrain|workers\.dev|fxlinks)""")
 }
