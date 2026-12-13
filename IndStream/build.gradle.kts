@@ -4,7 +4,7 @@ import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-version = 147
+version = 148
 
 plugins {
     id("com.lagradost.cloudstream3.gradle")
