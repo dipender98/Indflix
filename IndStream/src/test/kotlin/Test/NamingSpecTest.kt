@@ -42,19 +42,19 @@ class NamingSpecTest {
     @Test
     fun displayName_hostAfterProviderBeforeIcons() {
         val name = LinkNaming.displayName(
-            serverName = "FSL",
+            serverName = "VegaMovies",
             audioLabel = "Hindi",
             sizeLabel = "2.3GB",
             mediaLabel = "Film.2024.1080p.BluRay.HEVC.Hindi.5.1.mkv",
             hostLabel = "pixeldrain",
         )
-        assertEquals("FSL · pixeldrain · 💿BluRay · 🎞️HEVC · 🔊5.1 · 💾2.3GB · (🇮🇳 Hindi)", name)
+        assertEquals("VegaMovies · pixeldrain · 💿BluRay · 🎞️HEVC · 🔊5.1 · 💾2.3GB · (🇮🇳 Hindi)", name)
     }
 
     @Test
     fun displayName_leavesResolutionToThePlayer() {
         val name = LinkNaming.displayName(
-            serverName = "FSL 1080p",
+            serverName = "VegaMovies 1080p",
             audioLabel = "Hindi",
             mediaLabel = "Film.2024.1080p.BluRay.HEVC.mkv",
             hostLabel = "pixeldrain",
@@ -80,13 +80,13 @@ class NamingSpecTest {
     @Test
     fun displayName_providerFirstThenIconBlockLanguage() {
         val name = LinkNaming.displayName(
-            serverName = "FSL",
+            serverName = "VegaMovies",
             audioLabel = "Hindi",
             sizeLabel = "2.3GB",
             mediaLabel = "Film.2024.1080p.BluRay.HEVC.Hindi.5.1.9000 Kbps.mkv",
         )
         assertEquals(
-            "FSL · 💿BluRay · 🎞️HEVC · 🔊5.1 · ⚡9~Mbps · 💾2.3GB · (🇮🇳 Hindi)",
+            "VegaMovies · 💿BluRay · 🎞️HEVC · 🔊5.1 · ⚡9~Mbps · 💾2.3GB · (🇮🇳 Hindi)",
             name,
         )
     }
@@ -94,10 +94,10 @@ class NamingSpecTest {
     @Test
     fun displayName_bitrateIconBetweenSpecsAndLanguage() {
         val name = LinkNaming.displayName(
-            serverName = "FSL",
+            serverName = "VegaMovies",
             audioLabel = "Hindi",
             mediaLabel = "Film.2024.1080p.WEB-DL.HEVC.9000 Kbps.mkv",
         )
-        assertEquals("FSL · ☁️WEB-DL · 🎞️HEVC · ⚡9~Mbps · (🇮🇳 Hindi)", name)
+        assertEquals("VegaMovies · ☁️WEB-DL · 🎞️HEVC · ⚡9~Mbps · (🇮🇳 Hindi)", name)
     }
 }

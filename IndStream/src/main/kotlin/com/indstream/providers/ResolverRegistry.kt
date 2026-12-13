@@ -5,7 +5,7 @@ import com.indstream.catalog.ServerIdType
 import com.indstream.catalog.ServerSpec
 import com.indstream.providers.bollyflix.BollyflixResolver
 import com.indstream.providers.fourkhdhub.FourKHDHubResolver
-import com.indstream.providers.fsl.FslResolver
+import com.indstream.providers.vegamovies.VegamoviesResolver
 import com.indstream.providers.hdhub4u.HDHub4uResolver
 import com.indstream.providers.multimovies.MultiMoviesResolver
 import com.indstream.providers.hindmoviez.HindMoviezResolver
@@ -29,6 +29,12 @@ import com.indstream.providers.vidlink.VidLinkResolver
 import com.indstream.providers.vidly.VidlyResolver
 import com.indstream.providers.vidrift.VidriftResolver
 import com.indstream.providers.vidy.VidyResolver
+import com.indstream.providers.bingr.BingrResolver
+import com.indstream.providers.vumeto.VumetoResolver
+import com.indstream.providers.play4u.Play4uResolver
+import com.indstream.providers.bikiniflix.BikiniflixResolver
+import com.indstream.providers.cno.CnoResolver
+import com.indstream.providers.meowtv.MeowTvResolver
 
 data class ResolveContext(
     val spec: ServerSpec,
@@ -70,7 +76,7 @@ object ResolverRegistry {
         register(HiAnimeResolver)
         register(MovieBoxResolver)
         register(FourKHDHubResolver)
-        register(FslResolver)
+        register(VegamoviesResolver)
         register(HindMoviezResolver)
         register(HDHub4uResolver)
         register(MoviesDriveResolver)
@@ -82,6 +88,12 @@ object ResolverRegistry {
         register(NetNaijaResolver)
         register(ToonixResolver)
         register(TooniboyResolver)
+        register(BingrResolver)
+        register(VumetoResolver)
+        register(Play4uResolver)
+        register(BikiniflixResolver)
+        register(CnoResolver)
+        register(MeowTvResolver)
     }
 
     fun register(resolver: ProviderResolver) {
