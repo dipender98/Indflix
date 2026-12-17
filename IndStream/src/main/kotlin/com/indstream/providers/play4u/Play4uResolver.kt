@@ -11,7 +11,6 @@ import com.indstream.util.fetchText
 import kotlinx.coroutines.withTimeoutOrNull
 import com.indstream.providers.ProviderResolver
 import com.indstream.providers.ResolveContext
-import java.nio.charset.Charsets
 
 object Play4uResolver : ProviderResolver {
 

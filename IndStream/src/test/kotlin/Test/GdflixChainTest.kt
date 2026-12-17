@@ -79,4 +79,15 @@ class GdflixChainTest {
         assertEquals(listOf("https://cdn.example/files/Film.mkv?sig=y"), out)
         assertTrue(GatewayKit.gdflixMirrorLinks("", "https://new11.gdflix.io/file/abc").isEmpty())
     }
+
+    @Test
+    fun gdflixMirrorLinks_collectsR2DirectLink() {
+        val r2 = "https://pub-b1ab450995ae4a8bb24685e595fbe56c.r2.dev/a9f83196f76378a38c7414bfb6892ec2?token=1797517627"
+        val html = "<html><body>" +
+            "<a href=\"https://busycdn.instadl.rest/dead123?bytes=1\">Instant DL</a>" +
+            "<a href=\"$r2\">R2 Direct</a>" +
+            "</body></html>"
+        val out = GatewayKit.gdflixMirrorLinks(html, "https://new6.gdflix.io/file/abc")
+        assertTrue(out.contains(r2), "working r2.dev direct link must be collected")
+    }
 }

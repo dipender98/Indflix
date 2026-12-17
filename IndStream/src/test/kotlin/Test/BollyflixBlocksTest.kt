@@ -84,4 +84,15 @@ class BollyflixBlocksTest {
         assertEquals(1, blocks.size)
         assertEquals(listOf("https://site.test/dl/movie.mkv"), blocks[0].second)
     }
+
+    @Test
+    fun harvestBollyLinks_picksR2DirectFromGdflixPage() {
+        val r2 = "https://pub-abc123.r2.dev/def456?token=1797517627"
+        val html = """
+            <a href="https://busycdn.instadl.rest/dead?bytes=1">Instant DL</a>
+            <a href="$r2">R2 Direct</a>
+        """.trimIndent()
+        val hrefs = BollyflixResolver.harvestBollyLinks(html, "https://new6.gdflix.io/file/abc").map { it.first }
+        assertTrue(hrefs.contains(r2), "working r2.dev direct link must be harvested from the gdflix page")
+    }
 }

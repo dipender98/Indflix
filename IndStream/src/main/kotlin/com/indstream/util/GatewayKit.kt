@@ -630,7 +630,7 @@ internal object GatewayKit {
         Regex("""(?i)(https?://pixeldrain\.[a-z.]+)/(?:api/file|u)/([A-Za-z0-9_\-]+)""")
     internal val PIXELDRAIN_SHORT = Regex("""pixeldrain\.[a-z]+/u/([a-zA-Z0-9]+)""")
     internal val GDSHINE_SHORT = Regex("""gdshine\.[a-z.]+/s/([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
-    internal val GDFLIX_MIRROR_HOST = Regex("""(?i)(instadl|busycdn|pixeldrain|workers\.dev)""")
+    internal val GDFLIX_MIRROR_HOST = Regex("""(?i)(instadl|busycdn|pixeldrain|workers\.dev|r2\.dev)""")
     internal val REDIRECTOR_HOST = Regex("""(?i)(instadl|busycdn|drivebot\.sbs)""")
     internal val GOOGLE_VIDEO =
         Regex("""(https?://video-downloads\.googleusercontent\.com/[^"'\s<>]+)""")
@@ -639,7 +639,7 @@ internal object GatewayKit {
     internal val FILE_HOST_RE =
         Regex("""(?i)(hubcloud|hubdrive|gdflix|gdshine|hubcdn|pixeldrain|fastdlserver|linksmod|busycdn|instadl|drivebot|workers\.dev/0:|\.mkv|\.mp4|\.m3u8)""")
     internal val DIRECT_FILE_HOST_RE =
-        Regex("""(?i)(busycdn\.instadl|instadl\.|drivebot\.sbs|\.(?:mkv|mp4|m3u8)(?:[?#]|$))""")
+        Regex("""(?i)(busycdn\.instadl|instadl\.|drivebot\.sbs|r2\.dev|\.(?:mkv|mp4|m3u8)(?:[?#]|$))""")
     internal val QUALITY_TEXT_RE = Regex("""(?i)\b(2160p|1440p|1080p|720p|480p|4k)\b""")
     internal val VIDEO_EXT = Regex("""(?i)\.(?:mkv|mp4|m3u8)(?:[?#]|$)""")
     internal val TAGGED_SEASON = Regex("""(?i)\bS\d{1,2}\b|\bSeason\s*\d""")
