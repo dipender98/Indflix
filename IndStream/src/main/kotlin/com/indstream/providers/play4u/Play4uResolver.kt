@@ -11,6 +11,7 @@ import com.indstream.util.fetchText
 import kotlinx.coroutines.withTimeoutOrNull
 import com.indstream.providers.ProviderResolver
 import com.indstream.providers.ResolveContext
+import java.nio.charset.Charsets
 
 object Play4uResolver : ProviderResolver {
 
@@ -18,13 +19,14 @@ object Play4uResolver : ProviderResolver {
     override val needsEpisodeGuard = true
     override val missIsClean = true
     override val stageLabel = "play4u page"
-    override val missMessage = "play4u returned no streams (soft miss, no breaker trip)"
+    override val missMessage = "play4u site changed: streams now require client-side decryption (no sealed URLs in HTML)"
 
     private const val ORIGIN = "https://play4u.org"
     private const val SEAL_KEY = "pa4u-stream-seal-v1"
     private const val SEAL_PREFIX = "pa!~"
 
     private val STREAM_URL_RE = Regex(""""m3u8_url"\s*:\s*"([^"]+)"""")
+    private val K_DATA_RE = Regex(""""k"\s*:\s*(\{.*?\})""", RegexOption.DOT_MATCHES_ALL)
 
     internal fun paDecode(value: String?): String? {
         val s = value?.trim().orEmpty()
@@ -44,6 +46,36 @@ object Play4uResolver : ProviderResolver {
             .mapNotNull { paDecode(it.groupValues[1]) }
             .distinct()
             .toList()
+    }
+
+    private fun extractKData(html: String): String? {
+        return K_DATA_RE.find(html)?.groupValues?.get(1)
+    }
+
+    private fun paDecodeFromKData(kJson: String?): List<String> {
+        val urls = mutableListOf<String>()
+        kJson?.let { json ->
+            try {
+                val obj = org.json.JSONObject(json)
+                val b64 = obj.optString("b", "")
+                if (b64.isNotBlank()) {
+                    val raw = base64UrlDecode(b64)
+                    if (raw != null) {
+                        // Try with SEAL_KEY
+                        val key = SEAL_KEY.toByteArray(Charsets.UTF_8)
+                        val plain = ByteArray(raw.size)
+                        for (i in raw.indices) plain[i] = (raw[i].toInt() xor key[i % key.size].toInt()).toByte()
+                        val decoded = String(plain, Charsets.UTF_8)
+                        // Try to extract URLs from decoded data
+                        val urlMatches = Regex("https?://[^\\s\"'<>]+\\.m3u8[^\\s\"'<>]*").findAll(decoded)
+                        urls.addAll(urlMatches.map { it.value }.distinct())
+                    }
+                }
+            } catch (e: Exception) {
+                // Ignore parsing errors
+            }
+        }
+        return urls
     }
 
     private fun base64UrlDecode(text: String): ByteArray? {
@@ -82,11 +114,21 @@ object Play4uResolver : ProviderResolver {
         val html = withTimeoutOrNull(12_000L) {
             catching { fetchText(page, "$ORIGIN/", timeoutSec = 12) }.getOrNull()
         } ?: run { Log.w("IndStream", "${spec.id}: watch page no response"); return emptyList() }
-        val urls = play4uStreamUrls(html)
+
+        // Try legacy sealed URLs first
+        var urls = play4uStreamUrls(html)
+
+        // If no legacy URLs, try extracting from k.b data (new site format)
         if (urls.isEmpty()) {
-            Log.w("IndStream", "${spec.id}: no stream urls on watch page")
+            val kData = extractKData(html)
+            urls = paDecodeFromKData(kData)
+        }
+
+        if (urls.isEmpty()) {
+            Log.w("IndStream", "${spec.id}: no stream urls on watch page (site may have changed - streams now require client-side decryption)")
             return emptyList()
         }
+
         val out = ArrayList<RawStream>()
         for (url in urls) {
             val masterText = withTimeoutOrNull(8_000L) {

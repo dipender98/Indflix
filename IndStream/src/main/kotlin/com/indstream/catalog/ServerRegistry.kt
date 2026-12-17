@@ -179,7 +179,8 @@ object ServerFarm {
             tvUrl = "https://play4u.org/series/{id}/s-{season}/ep-{episode}",
             referer = "https://play4u.org/",
             hasSubtitles = true, timeoutSec = 25,
-            speed = ServerSpeed.FAST,
+            speed = ServerSpeed.NORMAL,
+            reliable = false,
         ),
         ServerSpec(
             id = "meowtv", name = "MeowTV",
