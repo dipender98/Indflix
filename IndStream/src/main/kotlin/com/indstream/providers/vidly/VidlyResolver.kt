@@ -61,6 +61,22 @@ object VidlyResolver : ProviderResolver {
             } else {
                 emptyList()
             }
+            if (streams.isEmpty() && token.isNotBlank()) {
+                // The embed page may carry no sealed payload; the sources endpoint
+                // without a provider returns the default server's sealed payload.
+                val root = catching {
+                    sourcesRoot(spec, origin, page, token, null, type, tmdbId, season, episode)
+                }.getOrNull()
+                val own = streamsOf(root, spec, origin)
+                val ownId = root?.optJSONObject("provider")?.optString("id")?.trim().orEmpty()
+                val extraIds = serverIdsOf(root).filter { it != ownId }
+                val extra = if (extraIds.isEmpty()) emptyList() else coroutineScope {
+                    extraIds.map { serverId ->
+                        async { catching { sourcesFor(spec, origin, page, token, serverId, type, tmdbId, season, episode) }.getOrDefault(emptyList()) }
+                    }.awaitAll()
+                }.flatten()
+                streams = (own + extra).distinctBy { it.url }
+            }
             if (streams.isEmpty()) {
                 streams = vidlyStreams(html).take(4).map { url ->
                     RawStream(
@@ -99,11 +115,27 @@ object VidlyResolver : ProviderResolver {
         tmdbId: Int,
         season: Int,
         episode: Int,
-    ): List<RawStream> {
+    ): List<RawStream> = streamsOf(
+        sourcesRoot(spec, origin, page, token, serverId, type, tmdbId, season, episode),
+        spec,
+        origin,
+    )
+
+    private suspend fun sourcesRoot(
+        spec: ServerSpec,
+        origin: String,
+        page: String,
+        token: String,
+        serverId: String?,
+        type: String,
+        tmdbId: Int,
+        season: Int,
+        episode: Int,
+    ): JSONObject? {
         fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
         val query = buildString {
             append("?kind=").append(type)
-            append("&provider=").append(enc(serverId))
+            if (!serverId.isNullOrBlank()) append("&provider=").append(enc(serverId))
             append("&t=").append(enc(token))
             append("&tmdb=").append(tmdbId)
             if (type == "tv") {
@@ -115,14 +147,14 @@ object VidlyResolver : ProviderResolver {
         repeat(2) { attempt ->
             val res = withTimeoutOrNull(10_000L) {
                 catching { app.get(url, timeout = 10, headers = okHeaders(page)) }.getOrNull()
-            } ?: return emptyList()
+            } ?: return null
             when {
                 res.code == 503 && attempt == 0 -> delay(1500L)
-                res.code !in 200..299 -> return emptyList()
-                else -> return streamsOf(unsealPayload(res.text), spec, origin)
+                res.code !in 200..299 -> return null
+                else -> return unsealPayload(res.text)
             }
         }
-        return emptyList()
+        return null
     }
 
     internal fun streamsOf(root: JSONObject?, spec: ServerSpec, origin: String): List<RawStream> {
@@ -144,15 +176,23 @@ object VidlyResolver : ProviderResolver {
                     tracks += SubtitleKit.Track(lang, ManifestKit.resolveUrl(url, subUrl), s.optString("label").trim())
                 }
             }
+            val isHls = o.optString("type").equals("hls", true) || url.contains(".m3u8", true)
+            // This CDN vhost rejects any Referer on direct files (HTTP 429 in the player).
+            val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+            val noReferer = !isHls && host.startsWith("bcdnt.")
             out += RawStream(
                 serverId = spec.id, serverName = spec.name,
                 url = url,
-                isM3u8 = o.optString("type").equals("hls", true) || url.contains(".m3u8", true),
-                referer = "$origin/",
+                isM3u8 = isHls,
+                referer = if (noReferer) null else "$origin/",
                 qualityHint = declared,
                 audioLabel = o.optString("language").trim(),
                 mediaLabel = o.optString("label").trim(),
-                extraHeaders = mapOf("User-Agent" to HttpKit.userAgent, "Referer" to "$origin/"),
+                extraHeaders = if (noReferer) {
+                    mapOf("User-Agent" to HttpKit.userAgent)
+                } else {
+                    mapOf("User-Agent" to HttpKit.userAgent, "Referer" to "$origin/")
+                },
                 subtitles = tracks,
             )
         }

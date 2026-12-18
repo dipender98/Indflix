@@ -91,7 +91,8 @@ object AtlanticResolver : ProviderResolver {
                 url = track.url,
                 isM3u8 = isHls || isDash,
                 isDash = isDash,
-                referer = ATLANTIC_REFERER,
+                // Signed track URLs reject any Referer header (HTTP 429 in the player).
+                referer = null,
                 qualityHint = height,
                 audioPriority = when {
                     audio.startsWith("Hindi") -> 4

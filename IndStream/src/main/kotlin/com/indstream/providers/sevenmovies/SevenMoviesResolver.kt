@@ -52,7 +52,7 @@ object SevenMoviesResolver : ProviderResolver {
                 val reply = fetchText("${spec.referer}api/downloads/file?t=$t", spec.referer, timeoutSec = 6)
                 val found = catching { org.json.JSONObject(reply.orEmpty()) }.getOrNull()
                     ?.optString("url").orEmpty().trim()
-                if (found.startsWith("http")) direct = found
+                if (found.startsWith("http")) direct = encodeUrlPath(found)
                 else if (attempt == 0) delay(250)
             }
             if (direct.isBlank()) continue
@@ -76,6 +76,19 @@ object SevenMoviesResolver : ProviderResolver {
         }
         if (out.isEmpty()) throw CleanMissException("no resolved file urls")
         return out
+    }
+
+    /** Literal brackets/spaces in a file path make the URL unparseable; encode them (existing %XX stays). */
+    private fun encodeUrlPath(url: String): String {
+        val sb = StringBuilder(url.length + 16)
+        for (ch in url) {
+            when (ch) {
+                ' ', '[', ']', '{', '}', '|', '\\', '^', '`', '"', '<', '>' ->
+                    sb.append('%').append(java.lang.String.format(java.util.Locale.US, "%02X", ch.code))
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     internal fun apiDownloadRows(json: String?): List<ApiDownloadRow> {
