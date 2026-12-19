@@ -238,6 +238,14 @@ object StreamEngine {
     class EmitGuard {
         internal val urls = java.util.Collections.synchronizedSet(HashSet<String>())
         internal val qualities = java.util.Collections.synchronizedSet(HashSet<String>())
+
+        internal fun claim(url: String, qualityKey: String?): Boolean = synchronized(this) {
+            if (url in urls) return false
+            if (qualityKey != null && qualityKey in qualities) return false
+            urls.add(url)
+            if (qualityKey != null) qualities.add(qualityKey)
+            true
+        }
     }
 
     suspend fun emit(
@@ -255,32 +263,14 @@ object StreamEngine {
         if (streams.isEmpty()) return emitted
 
         val uniqueStreams = streams.distinctBy { it.url }
-        var liveSet = uniqueStreams.filterNot { FileHostKit.isImageOnlyHls(it.url) }
-        if (!probeManifests) {
-            val dead = withTimeoutOrNull(3000L) {
-                val permits = Semaphore(LIVENESS_CONCURRENCY)
-                coroutineScope {
-                    uniqueStreams.filter { it.url.isNotBlank() && it.inlineManifest.isNullOrBlank() }
-                        .map { raw ->
-                            async {
-                                permits.withPermit {
-                                    HttpKit.aliveCheck(
-                                        raw.url, raw.referer, raw.extraHeaders,
-                                        strict = raw.strictLiveness,
-                                    ).takeIf { it == false }?.let { raw.url }
-                                }
-                            }
-                        }.awaitAll().filterNotNull()
-                }
-            }.orEmpty()
-            if (dead.isNotEmpty()) {
-                Log.i("IndStream", "replay liveness: dropped ${dead.size} dead cached url(s)")
-                val deadSet = dead.toHashSet()
-                liveSet = uniqueStreams.filter { it.url !in deadSet }
-            }
-        }
-
-        val ranked = liveSet.filter { it.url.isNotBlank() && validMediaUrl(it.url) }
+        val liveSet = uniqueStreams.filterNot { FileHostKit.isImageOnlyHls(it.url) }
+        val ranked = liveSet
+            .filter { it.url.isNotBlank() && validMediaUrl(it.url) }
+            .sortedWith(
+                compareByDescending<RawStream> { it.verified }
+                    .thenByDescending { it.qualityHint }
+                    .thenByDescending { it.audioPriority }
+            )
 
         data class ResolvedEmit(
             val raw: RawStream,
@@ -299,6 +289,7 @@ object StreamEngine {
         val emittedQualityKeys = HashSet<String>()
         val emittedContent = HashSet<String>()
         val emitMutex = kotlinx.coroutines.sync.Mutex()
+        val deadCached = java.util.Collections.synchronizedSet(HashSet<String>())
 
         suspend fun tryEmit(r: ResolvedEmit) {
             if (r.imageOnly) return
@@ -338,17 +329,20 @@ object StreamEngine {
                         ManifestLanguageProxy.urlFor(master, raw.url) ?: raw.url
                     } else raw.url
                     // Two embed routes can hand out the same CDN file with different tokens.
-                    if (!emittedContent.add(raw.url.substringBefore('?').substringBefore('#'))) return@emitOne
+                    val contentKey = raw.url.substringBefore('?').substringBefore('#')
                     // Same CDN at the same height with the same audio is the same choice for the
                     // viewer, whichever embed route or rotating subdomain produced it.
                     val qualityKey = quality.takeIf { it > 0 }?.let {
                         val host = FileHostKit.hostOf(raw.url).split('.').takeLast(2).joinToString(".")
                         "$host|$it|$audioTag"
                     }
-                    if (qualityKey != null &&
-                        (!emittedQualityKeys.add(qualityKey) || !guard.qualities.add(qualityKey))
-                    ) return@emitOne
-                    if (!emitted.add(playUrl) || !guard.urls.add(playUrl)) return@emitOne
+                    if (contentKey in emittedContent) return@emitOne
+                    if (qualityKey != null && qualityKey in emittedQualityKeys) return@emitOne
+                    if (playUrl in emitted) return@emitOne
+                    if (!guard.claim(playUrl, qualityKey)) return@emitOne
+                    emittedContent.add(contentKey)
+                    if (qualityKey != null) emittedQualityKeys.add(qualityKey)
+                    emitted.add(playUrl)
                     val label = LinkNaming.displayName(
                         serverName = raw.serverName,
                         audioLabel = audioTag,
@@ -383,107 +377,112 @@ object StreamEngine {
             }
         }
 
+        suspend fun resolveEmit(raw: RawStream): ResolvedEmit = when {
+            raw.isDash && probeManifests -> {
+                val t0 = System.currentTimeMillis()
+                val mpdText = fetchMasterText(raw, timeoutSec = 4)
+                val measured = mpdText?.let { ManifestKit.bestHeightOf(it, raw.url) } ?: 0
+                val fetchMs = System.currentTimeMillis() - t0
+                val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
+                    ?: run {
+                        val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
+                        if (fromUrl > 0) fromUrl else -1
+                    }
+                val tag = audioTagOf(raw, mpdText)
+                ResolvedEmit(raw, h, tag, fetchMs)
+            }
+            raw.isM3u8 && probeManifests -> {
+                val t0 = System.currentTimeMillis()
+                val masterText = fetchMasterText(raw, timeoutSec = 5)
+                val fetchMs = when {
+                    raw.probeMs > 0 -> raw.probeMs
+                    raw.inlineManifest != null -> 0L
+                    else -> masterText?.let { System.currentTimeMillis() - t0 }
+                }
+                val playlist = ManifestKit.parseMaster(masterText, raw.url)
+                val h = (playlist?.let { ManifestKit.bestHeight(it.variants) }
+                    ?.takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
+                val tag = playlist?.let { ManifestKit.audioLanguageLabel(it) }
+                    .orEmpty()
+                    .ifBlank { raw.audioLabel }
+                val imageOnly = hlsLooksLikeImageOrAd(raw, masterText, playlist)
+                ResolvedEmit(
+                    raw = raw,
+                    fullHeight = h,
+                    tagLabel = tag,
+                    fetchMs = fetchMs,
+                    masterText = masterText,
+                    imageOnly = imageOnly,
+                    qualityHeights = playlist?.variants
+                        ?.map { ManifestKit.normalizeHeight(it.width, it.height) }
+                        .orEmpty(),
+                    audioLanguages = ManifestLanguageProxy.declaredLanguages(masterText.orEmpty()),
+                    playlist = playlist,
+                )
+            }
+            !raw.isM3u8 && probeManifests -> {
+                val t0 = System.currentTimeMillis()
+                val measured = if (raw.qualityHint > 0) 0
+                else HttpKit.resolveHeight(raw.url, raw.referer, raw.extraHeaders)
+                val fetchMs = if (raw.qualityHint > 0) 0L
+                else (System.currentTimeMillis() - t0).takeIf { measured > 0 }
+                val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
+                    ?: run {
+                        val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
+                        if (fromUrl > 0) fromUrl else -1
+                    }
+                val tag = raw.audioLabel.ifBlank { LinkNaming.languageLabel(raw.mediaLabel) }
+                ResolvedEmit(raw, h, tag, fetchMs)
+            }
+            else -> {
+                var fullHeight = if (!raw.isM3u8 && raw.qualityHint <= 0) -1 else raw.qualityHint
+                if (raw.isM3u8 && fullHeight < 0) fullHeight = 0
+                val inline = raw.inlineManifest?.takeIf { raw.isM3u8 && !raw.isDash }
+                if (fullHeight <= 0 && !inline.isNullOrBlank()) {
+                    val h = ManifestKit.bestHeightOf(inline, raw.url).takeIf { it > 0 } ?: 0
+                    if (h > 0) fullHeight = h
+                }
+                val tagLabel = raw.audioLabel.ifBlank {
+                    manifestAudioLabel(inline).ifBlank { LinkNaming.languageLabel(raw.mediaLabel) }
+                }
+                ResolvedEmit(
+                    raw = raw,
+                    fullHeight = fullHeight,
+                    tagLabel = tagLabel,
+                    qualityHeights = ManifestKit.availableHeights(inline),
+                    audioLanguages = ManifestLanguageProxy.declaredLanguages(inline.orEmpty()),
+                )
+            }
+        }
+
         val probePermits = Semaphore(PROBE_CONCURRENCY)
+        val livenessPermits = Semaphore(LIVENESS_CONCURRENCY)
         coroutineScope {
             ranked.map { raw ->
                 async {
-                    probePermits.withPermit {
-                        val r = when {
-                            raw.isDash && probeManifests -> {
-                                val t0 = System.currentTimeMillis()
-                                val mpdText = fetchMasterText(raw, timeoutSec = 4)
-                                val measured = mpdText?.let { ManifestKit.bestHeightOf(it, raw.url) } ?: 0
-                                val fetchMs = System.currentTimeMillis() - t0
-                                val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
-                                    ?: run {
-                                    val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
-                                    if (fromUrl > 0) fromUrl else -1
-                                }
-                                val tag = audioTagOf(raw, mpdText)
-                                ResolvedEmit(raw, h, tag, fetchMs)
-                            }
-                            raw.isM3u8 && probeManifests -> {
-                                val t0 = System.currentTimeMillis()
-                                val masterText = fetchMasterText(raw, timeoutSec = 5)
-                                val fetchMs = when {
-                                    raw.probeMs > 0 -> raw.probeMs
-                                    raw.inlineManifest != null -> 0L
-                                    else -> masterText?.let { System.currentTimeMillis() - t0 }
-                                }
-                                val playlist = ManifestKit.parseMaster(masterText, raw.url)
-                                val h = (playlist?.let { ManifestKit.bestHeight(it.variants) }
-                                    ?.takeIf { it > 0 } ?: raw.qualityHint).coerceAtLeast(0)
-                                val tag = playlist?.let { ManifestKit.audioLanguageLabel(it) }
-                                    .orEmpty()
-                                    .ifBlank { raw.audioLabel }
-                                val imageOnly = hlsLooksLikeImageOrAd(raw, masterText, playlist)
-                                ResolvedEmit(
-                                    raw = raw,
-                                    fullHeight = h,
-                                    tagLabel = tag,
-                                    fetchMs = fetchMs,
-                                    masterText = masterText,
-                                    imageOnly = imageOnly,
-                                    qualityHeights = playlist?.variants
-                                        ?.map { ManifestKit.normalizeHeight(it.width, it.height) }
-                                        .orEmpty(),
-                                    audioLanguages = ManifestLanguageProxy.declaredLanguages(masterText.orEmpty()),
-                                    playlist = playlist,
-                                )
-                            }
-                            !raw.isM3u8 && probeManifests -> {
-
-                                val t0 = System.currentTimeMillis()
-                                val measured = if (raw.qualityHint > 0) 0
-                                else HttpKit.resolveHeight(raw.url, raw.referer, raw.extraHeaders)
-                                val fetchMs = if (raw.qualityHint > 0) 0L
-                                else (System.currentTimeMillis() - t0).takeIf { measured > 0 }
-                                val h = maxOf(measured, raw.qualityHint).takeIf { it > 0 }
-                                    ?: run {
-                                    val fromUrl = ManifestKit.resolutionFromUrl(raw.url)
-                                    if (fromUrl > 0) fromUrl else -1
-                                }
-                                val tag = raw.audioLabel.ifBlank { LinkNaming.languageLabel(raw.mediaLabel) }
-                                ResolvedEmit(raw, h, tag, fetchMs)
-                            }
-                            else -> {
-                                var fullHeight = if (!raw.isM3u8 && raw.qualityHint <= 0) -1 else raw.qualityHint
-                                if (raw.isM3u8 && fullHeight < 0) fullHeight = 0
-                                val inline = raw.inlineManifest?.takeIf { raw.isM3u8 && !raw.isDash }
-                                if (fullHeight <= 0 && !inline.isNullOrBlank()) {
-                                    val h = ManifestKit.bestHeightOf(inline, raw.url).takeIf { it > 0 } ?: 0
-                                    if (h > 0) fullHeight = h
-                                }
-                                val tagLabel = raw.audioLabel.ifBlank {
-                                    manifestAudioLabel(inline).ifBlank { LinkNaming.languageLabel(raw.mediaLabel) }
-                                }
-                                ResolvedEmit(
-                                    raw = raw,
-                                    fullHeight = fullHeight,
-                                    tagLabel = tagLabel,
-                                    qualityHeights = ManifestKit.availableHeights(inline),
-                                    audioLanguages = ManifestLanguageProxy.declaredLanguages(inline.orEmpty()),
+                    if (!probeManifests && raw.url.isNotBlank() && raw.inlineManifest.isNullOrBlank()) {
+                        val alive = livenessPermits.withPermit {
+                            withTimeoutOrNull(3000L) {
+                                HttpKit.aliveCheck(
+                                    raw.url, raw.referer, raw.extraHeaders,
+                                    strict = raw.strictLiveness,
                                 )
                             }
                         }
-                        resolvedAll.add(r)
+                        if (alive == false) {
+                            deadCached.add(raw.url)
+                            return@async
+                        }
                     }
+                    val r = probePermits.withPermit { resolveEmit(raw) }
+                    resolvedAll.add(r)
+                    tryEmit(r)
                 }
             }.awaitAll()
         }
-
-        val verifiedServers = resolvedAll
-            .filter { it.raw.verified && !it.imageOnly && passesQualityFloor(it.fullHeight) }
-            .mapTo(HashSet()) { it.raw.serverName }
-        val candidates = resolvedAll
-            .filter { it.raw.verified || it.raw.serverName !in verifiedServers }
-            .sortedWith(
-                compareByDescending<ResolvedEmit> { it.raw.verified }
-                    .thenBy { it.imageOnly }
-                    .thenByDescending { it.fullHeight }
-                    .thenBy { it.fetchMs ?: Long.MAX_VALUE }
-            )
-        for (r in candidates) tryEmit(r)
+        if (deadCached.isNotEmpty()) {
+            Log.i("IndStream", "replay liveness: dropped ${deadCached.size} dead cached url(s)")
+        }
 
         val imageDropped = resolvedAll.count { it.imageOnly }
         if (imageDropped > 0) {
@@ -525,7 +524,7 @@ object StreamEngine {
         if (onSubtitle != null) {
             val playable = resolvedAll.filterNot { it.imageOnly }
             emitSubtitles(
-                liveSet,
+                liveSet.filter { it.url !in deadCached },
                 playable.associate { it.raw.url to it.masterText },
                 onSubtitle,
                 playable.mapNotNull { r -> r.playlist?.let { r.raw.url to it } }.toMap(),
@@ -743,23 +742,23 @@ object StreamEngine {
                 ?.let { headers["Origin"] = it }
         }
         val playlist = parsed ?: run {
-            val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return true
+            val playlistText = master ?: fetchText(raw.url, raw.referer, 5, headers) ?: return false
             ManifestKit.parseMaster(playlistText, raw.url)
         } ?: return false
         val variant = playlist.variants.maxByOrNull { it.height } ?: return false
-        val child = fetchText(variant.url, raw.referer, 5, headers) ?: return true
+        val child = fetchText(variant.url, raw.referer, 4, headers) ?: return false
         val first = child.lineSequence().map { it.trim() }
             .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return true
         if (isImageSegment(first)) return true
-        val probe = withTimeoutOrNull(4_000L) {
+        val probe = withTimeoutOrNull(3_000L) {
             catching {
                 val response = app.get(
-                    first, timeout = 4,
+                    first, timeout = 3,
                     headers = headers + ("Range" to "bytes=0-15"),
                 )
                 Triple(response.code, response.headers["Content-Type"].orEmpty(), response)
             }.getOrNull()
-        } ?: return true
+        } ?: return false
         val code = probe.first
         val type = probe.second.lowercase()
         if (code !in 200..299) return true
@@ -771,5 +770,7 @@ object StreamEngine {
 
     const val FAST_START_MAX_MS: Long = 45_000L
 
-    const val LIVE_FILL_MS: Long = 90_000L
+    const val LIVE_FILL_MS: Long = 10_000L
+
+    const val LIVE_QUIET_MS: Long = 2_000L
 }

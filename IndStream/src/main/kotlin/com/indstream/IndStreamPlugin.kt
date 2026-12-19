@@ -101,6 +101,8 @@ class IndStreamProvider : MainAPI() {
     private val prewarmed = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private val tmdbSearchGraceMs = 2_500L
+    private val tailPollMs = 120L
+    private val subtitleWaitMs = 3_000L
 
     private val warmFarms = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
 
@@ -600,7 +602,8 @@ class IndStreamProvider : MainAPI() {
         val emitGuard = StreamEngine.EmitGuard()
         val subtitleSink = SubtitleSink(subtitleCallback)
 
-        fun releaseMeta() {
+        fun releaseMeta(cancelPending: Boolean = true) {
+            if (!cancelPending) return
             metaDeferred.cancel()
             imdbDeferred.cancel()
         }
@@ -627,19 +630,27 @@ class IndStreamProvider : MainAPI() {
                 topUpLogged(imdb, season, episode, originalLangNow(), subtitleSink)
             }
             if (warm != null) {
-                val fillStart = System.currentTimeMillis()
-                while (warm.isActive && System.currentTimeMillis() - fillStart < StreamEngine.LIVE_FILL_MS) {
-                    delay(250)
+                val tailStart = System.currentTimeMillis()
+                var lastNewAt = tailStart
+                while (warm.isActive) {
+                    delay(tailPollMs)
                     val grown = FastStartCache.get(cacheKey)
                     val fresh = grown?.filter { replayPushed.add(it.url) } ?: emptyList()
-                    if (fresh.isNotEmpty()) StreamEngine.emit(
-                        fresh,
-                        { emitted.incrementAndGet(); callback(it) },
-                        originalLangNow(),
-                        probeManifests = false,
-                        onSubtitle = subtitleSink::emit,
-                        guard = emitGuard,
-                    )
+                    if (fresh.isNotEmpty()) {
+                        StreamEngine.emit(
+                            fresh,
+                            { emitted.incrementAndGet(); callback(it) },
+                            originalLangNow(),
+                            probeManifests = false,
+                            onSubtitle = subtitleSink::emit,
+                            guard = emitGuard,
+                        )
+                        lastNewAt = System.currentTimeMillis()
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastNewAt >= StreamEngine.LIVE_QUIET_MS ||
+                        now - tailStart >= StreamEngine.LIVE_FILL_MS
+                    ) break
                 }
                 val grown = FastStartCache.get(cacheKey)
                 val fresh = grown?.filter { replayPushed.add(it.url) } ?: emptyList()
@@ -654,7 +665,7 @@ class IndStreamProvider : MainAPI() {
             }
             android.util.Log.i("IndStream", "TAP#$tap replay done (+live tail: ${if (warm != null) "yes" else "no"}), " +
                 "${emitted.get()} streams for tmdb=$tmdbId/$type s=$season e=$episode")
-            subsJob.await()
+            awaitSubs(subsJob, tap)
             releaseMeta()
             return emitted.get() > 0
         }
@@ -688,21 +699,31 @@ class IndStreamProvider : MainAPI() {
                     )
                     return true
                 }
-                while (System.currentTimeMillis() - loadStartMs < StreamEngine.LIVE_FILL_MS) {
-                    delay(250)
-                    tail()
-                    if (!running.isActive) { tail(); break }
-                    if (emitted.get() == 0 &&
-                        System.currentTimeMillis() - loadStartMs > StreamEngine.FAST_START_MAX_MS
-                    ) {
-                        android.util.Log.w("IndStream", "TAP#$tap joined farm produced nothing in " +
-                            "${StreamEngine.FAST_START_MAX_MS}ms")
-                        subsJob.await()
-                        releaseMeta()
-                        return false
+                var firstLinkAt = 0L
+                var lastNewAt = loadStartMs
+                while (true) {
+                    val gotFresh = tail()
+                    val now = System.currentTimeMillis()
+                    if (emitted.get() > 0 && firstLinkAt == 0L) {
+                        firstLinkAt = now
+                        lastNewAt = now
                     }
+                    if (gotFresh && firstLinkAt > 0L) lastNewAt = now
+                    if (!running.isActive) { tail(); break }
+                    if (emitted.get() == 0) {
+                        if (now - loadStartMs > StreamEngine.FAST_START_MAX_MS) {
+                            android.util.Log.w("IndStream", "TAP#$tap joined farm produced nothing in " +
+                                "${StreamEngine.FAST_START_MAX_MS}ms")
+                            awaitSubs(subsJob, tap)
+                            releaseMeta()
+                            return false
+                        }
+                    } else if (now - lastNewAt >= StreamEngine.LIVE_QUIET_MS ||
+                        now - firstLinkAt >= StreamEngine.LIVE_FILL_MS
+                    ) break
+                    delay(tailPollMs)
                 }
-                subsJob.await()
+                awaitSubs(subsJob, tap)
                 android.util.Log.i("IndStream", "TAP#$tap joined farm -> ${emitted.get()} live links " +
                     "in ${System.currentTimeMillis() - loadStartMs}ms")
                 releaseMeta()
@@ -722,9 +743,19 @@ class IndStreamProvider : MainAPI() {
                 "${System.currentTimeMillis() - loadStartMs}ms (window open)")
             StreamEngine.emit(
                 fresh,
-                { emitted.incrementAndGet(); callback(it) },
+                {
+                    synchronized(windowOpen) {
+                        if (windowOpen.get()) {
+                            emitted.incrementAndGet()
+                            callback(it)
+                        }
+                    }
+                },
                 originalLangNow(),
-                onSubtitle = subtitleSink::emit,
+                onSubtitle = {
+                    val open = synchronized(windowOpen) { windowOpen.get() }
+                    if (open) subtitleSink.emit(it)
+                },
                 onResolved = { labels -> FastStartCache.patchLabels(cacheKey, labels) },
                 onManifest = { manifests -> FastStartCache.patchManifests(cacheKey, manifests) },
                 onHeight = { heights -> FastStartCache.patchHeights(cacheKey, heights) },
@@ -785,20 +816,43 @@ class IndStreamProvider : MainAPI() {
             android.util.Log.w("IndStream", "TAP#$tap farm produced no streams in ${StreamEngine.FAST_START_MAX_MS}ms " +
                 "(detached farm keeps filling FastStartCache; next tap replays + tails it)")
             arrivalWatcher.cancel()
-            windowOpen.set(false)
-            subsJob.await()
-            releaseMeta()
+            synchronized(windowOpen) { windowOpen.set(false) }
+            awaitSubs(subsJob, tap)
+            releaseMeta(cancelPending = false)
             return false
         }
 
-        withTimeoutOrNull(StreamEngine.LIVE_FILL_MS) { farmDone.await(); tmdbWave?.await() }
-        windowOpen.set(false)
-        subsJob.await()
+        val firstLinkAt = System.currentTimeMillis()
+        var lastEmitAt = firstLinkAt
+        var lastCount = emitted.get()
+        while (true) {
+            val now = System.currentTimeMillis()
+            val current = emitted.get()
+            if (current != lastCount) {
+                lastCount = current
+                lastEmitAt = now
+            }
+            val farmFinished = farmDone.isCompleted && tmdbWave?.isCompleted != false
+            if (farmFinished ||
+                now - lastEmitAt >= StreamEngine.LIVE_QUIET_MS ||
+                now - firstLinkAt >= StreamEngine.LIVE_FILL_MS
+            ) break
+            delay(tailPollMs)
+        }
+        synchronized(windowOpen) { windowOpen.set(false) }
+        awaitSubs(subsJob, tap)
 
         android.util.Log.i("IndStream", "TAP#$tap live window: tmdb=$tmdbId/$type s=$season e=$episode -> " +
-            "${emitted.get()} links live in ${System.currentTimeMillis() - loadStartMs}ms (farm=${if (farmDone.isCompleted) "done" else "capped at LIVE_FILL"})")
-        releaseMeta()
+            "${emitted.get()} links live in ${System.currentTimeMillis() - loadStartMs}ms (farm=${if (farmDone.isCompleted) "done" else "detached"})")
+        releaseMeta(cancelPending = !farmDone.isActive && tmdbWave?.isActive != true)
         return emitted.get() > 0
+    }
+
+    private suspend fun awaitSubs(job: kotlinx.coroutines.Job, tap: Int) {
+        if (withTimeoutOrNull(subtitleWaitMs) { job.join() } == null) {
+            job.cancel()
+            android.util.Log.i("IndStream", "TAP#$tap subtitle top-up exceeded ${subtitleWaitMs}ms (links returned)")
+        }
     }
 
     private fun prewarm(tmdbId: Int, imdbId: String?, type: String) {

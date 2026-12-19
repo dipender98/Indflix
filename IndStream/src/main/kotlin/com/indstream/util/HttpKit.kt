@@ -77,6 +77,8 @@ object HttpKit {
         }
     }
 
+    private data class RangeFetch(val bytes: ByteArray, val total: Long?)
+
     suspend fun resolveHeight(
         url: String,
         referer: String? = null,
@@ -88,21 +90,28 @@ object HttpKit {
             if (!referer.isNullOrBlank()) put("Referer", referer)
             putAll(extraHeaders)
         }
-        val front = fetchRange(url, "0-${PROBE_FRONT_BYTES - 1}", hdrs)
-        val moov = front?.let { findMoov(it) } ?: run {
-            val total = contentLength(url, hdrs) ?: return 0
-            if (total <= PROBE_FRONT_BYTES) return 0
-            val start = (total - PROBE_TAIL_BYTES).coerceAtLeast(0)
-            fetchRange(url, "$start-${total - 1}", hdrs)?.let { findMoov(it) } ?: return 0
-        }
-        return heightFromMoov(moov)
+        return withTimeoutOrNull(6000L) {
+            val front = fetchRange(url, "0-${PROBE_FRONT_BYTES - 1}", hdrs)
+            val moov = front?.bytes?.let { findMoov(it) } ?: run {
+                val total = front?.total ?: contentLength(url, hdrs) ?: return@withTimeoutOrNull 0
+                if (total <= PROBE_FRONT_BYTES) return@withTimeoutOrNull 0
+                val start = (total - PROBE_TAIL_BYTES).coerceAtLeast(0)
+                fetchRange(url, "$start-${total - 1}", hdrs)?.bytes?.let { findMoov(it) }
+                    ?: return@withTimeoutOrNull 0
+            }
+            heightFromMoov(moov)
+        } ?: 0
     }
 
-    private suspend fun fetchRange(url: String, range: String, hdrs: Map<String, String>): ByteArray? {
+    private suspend fun fetchRange(url: String, range: String, hdrs: Map<String, String>): RangeFetch? {
         return withTimeoutOrNull(3000L) {
             attempt {
-                app.get(url, timeout = 3, headers = hdrs + mapOf("Range" to "bytes=$range"))
-                    .body.bytes()
+                val response = app.get(url, timeout = 3, headers = hdrs + mapOf("Range" to "bytes=$range"))
+                val total = response.headers["Content-Range"]
+                    ?.substringAfterLast('/')
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0 }
+                RangeFetch(response.body.bytes(), total)
             }
         }
     }

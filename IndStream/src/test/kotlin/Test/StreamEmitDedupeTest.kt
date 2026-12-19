@@ -3,9 +3,20 @@ package Test
 import com.indstream.shared.RawStream
 import com.indstream.shared.StreamEngine
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class StreamEmitDedupeTest {
 
@@ -146,5 +157,140 @@ class StreamEmitDedupeTest {
         StreamEngine.emit(listOf(a, b), { links += it }, "en", probeManifests = false)
 
         assertEquals(1, links.size)
+    }
+
+    @Test
+    fun unverifiedDistinctStreamFromVerifiedServerIsKept() = runBlocking {
+        val links = mutableListOf<ExtractorLink>()
+        val verified = RawStream(
+            serverId = "srv",
+            serverName = "Shared Name",
+            url = "https://cdn-a.test/hls/master.m3u8",
+            isM3u8 = true,
+            qualityHint = 1080,
+            inlineManifest = "#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nv.m3u8",
+            verified = true,
+        )
+        val other = RawStream(
+            serverId = "srv",
+            serverName = "Shared Name",
+            url = "https://cdn-b.test/hls/master.m3u8",
+            isM3u8 = true,
+            qualityHint = 720,
+            inlineManifest = "#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv.m3u8",
+        )
+
+        StreamEngine.emit(listOf(verified, other), { links += it }, "en", probeManifests = false)
+
+        assertEquals(2, links.size)
+    }
+
+    @Test
+    fun fastStreamEmitsBeforeSlowProbeFinishes() = runBlocking {
+        val releaseSlow = CountDownLatch(1)
+        val executor = Executors.newCachedThreadPool()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = executor
+        server.createContext("/slow.m3u8") { exchange ->
+            runCatching { releaseSlow.await(5, TimeUnit.SECONDS) }
+            val body = "#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv.m3u8\n".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/vnd.apple.mpegurl")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val fast = RawStream(
+                serverId = "fast",
+                serverName = "Fast",
+                url = "$base/fast.mp4",
+                isM3u8 = false,
+                qualityHint = 720,
+                audioLabel = "Hindi",
+            )
+            val slow = RawStream(
+                serverId = "slow",
+                serverName = "Slow",
+                url = "$base/slow.m3u8",
+                isM3u8 = true,
+            )
+            val firstLink = CompletableDeferred<ExtractorLink>()
+            val job = async(Dispatchers.IO) {
+                StreamEngine.emit(
+                    listOf(slow, fast),
+                    { if (!firstLink.isCompleted) firstLink.complete(it) },
+                    "en",
+                    probeManifests = true,
+                )
+            }
+            val link = withTimeoutOrNull(1500L) { firstLink.await() }
+            assertNotNull(link)
+            assertTrue(link.url.endsWith("/fast.mp4"), link.url)
+            releaseSlow.countDown()
+            job.await()
+        } finally {
+            releaseSlow.countDown()
+            server.stop(0)
+            executor.shutdownNow()
+        }
+        Unit
+    }
+
+    @Test
+    fun cachedReplayEmitsLiveStreamBeforeSlowLivenessTimesOut() = runBlocking {
+        val releaseSlow = CountDownLatch(1)
+        val executor = Executors.newCachedThreadPool()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = executor
+        server.createContext("/fast.mp4") { exchange ->
+            val body = byteArrayOf(0)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/slow.mp4") { exchange ->
+            runCatching { releaseSlow.await(5, TimeUnit.SECONDS) }
+            exchange.sendResponseHeaders(404, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val fast = RawStream(
+                serverId = "fast",
+                serverName = "Cached Fast",
+                url = "$base/fast.mp4",
+                isM3u8 = false,
+                qualityHint = 720,
+                audioLabel = "Hindi",
+            )
+            val slow = RawStream(
+                serverId = "slow",
+                serverName = "Cached Slow",
+                url = "$base/slow.mp4",
+                isM3u8 = false,
+                qualityHint = 1080,
+                audioLabel = "Hindi",
+            )
+            val firstLink = CompletableDeferred<ExtractorLink>()
+            val job = async(Dispatchers.IO) {
+                StreamEngine.emit(
+                    listOf(slow, fast),
+                    { if (!firstLink.isCompleted) firstLink.complete(it) },
+                    "en",
+                    probeManifests = false,
+                )
+            }
+            val link = withTimeoutOrNull(1500L) { firstLink.await() }
+            assertNotNull(link)
+            assertTrue(link.url.endsWith("/fast.mp4"), link.url)
+            releaseSlow.countDown()
+            val emitted = job.await()
+            assertEquals(1, emitted.size)
+        } finally {
+            releaseSlow.countDown()
+            server.stop(0)
+            executor.shutdownNow()
+        }
     }
 }
